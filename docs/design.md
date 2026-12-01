@@ -131,8 +131,9 @@ wants none; it lives in box's memory and in the environment of its ssh for
 the time of the login.
 
 This relies on sudo remembering the password between `sudo -v` and the command
-in the same shell, which is its default without a terminal. Tried against a
-sudo of our own making, not yet against a real one that asks.
+in the same shell, which is its default without a terminal. Tried for real: a
+pod entered through a cluster master where sudo asks for a password and the
+kubeconfig is root's, with the forwarded agent arriving in the pod.
 
 Lima cannot go through `via`: it is what runs the local VM, so it is on this
 computer by definition. A VM under Lima on another host is that host as the
