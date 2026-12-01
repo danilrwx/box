@@ -144,6 +144,56 @@ func TestWriteReplacesTheFile(t *testing.T) {
 	}
 }
 
+// What Install asks the machine to run leaves a program of box's own that can
+// be run, replaces an older one, and leaves someone else's file alone.
+func TestInstallPutsAProgram(t *testing.T) {
+	home := t.TempDir()
+	argv := ssh.Install(config.Machine{Destination: "server"}, "/home/d", ".local/bin/box-env")
+	file := filepath.Join(home, ".local", "bin", "box-env")
+
+	install := func(content string) (string, error) {
+		cmd := exec.Command("sh", "-c", argv[2])
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		cmd.Stdin = strings.NewReader(content)
+
+		out, err := cmd.CombinedOutput()
+
+		return string(out), err
+	}
+
+	for _, content := range []string{"#!/bin/sh\n# Put here by box.\necho one\n", "#!/bin/sh\n# Put here by box.\necho two\n"} {
+		if out, err := install(content); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+
+		got, err := os.ReadFile(file)
+		if err != nil || string(got) != content {
+			t.Fatalf("the file is %q, %v", got, err)
+		}
+
+		if info, _ := os.Stat(file); info.Mode().Perm()&0o100 == 0 {
+			t.Errorf("the file has mode %v", info.Mode().Perm())
+		}
+	}
+
+	if err := os.WriteFile(file, []byte("#!/bin/sh\necho mine\n"), 0o755); err != nil { //nolint:gosec // a script must be executable
+		t.Fatal(err)
+	}
+
+	out, err := install("#!/bin/sh\n# Put here by box.\necho three\n")
+	if err == nil || !strings.Contains(out, "box will not replace it") {
+		t.Errorf("someone else's file: %v, %q", err, out)
+	}
+
+	if got, _ := os.ReadFile(file); string(got) != "#!/bin/sh\necho mine\n" {
+		t.Errorf("the file became %q", got)
+	}
+
+	if entries, _ := os.ReadDir(filepath.Dir(file)); len(entries) != 1 {
+		t.Errorf("%d files left beside it", len(entries))
+	}
+}
+
 func TestShellInADirectory(t *testing.T) {
 	got := ssh.Attach(config.Machine{Destination: "server", Multiplexer: config.None, Dir: "~/w"}, "/home/d", "")
 

@@ -404,6 +404,10 @@ func (a *App) session(args []string) error {
 		}
 	}
 
+	if len(machine.Env) > 0 {
+		defer a.variables(machine)()
+	}
+
 	// Images from this clipboard, for as long as the session lasts. Not being
 	// able to is no reason not to open it.
 	if machine.Images && a.Images != nil {

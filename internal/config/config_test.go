@@ -295,6 +295,40 @@ targets:
 	}
 }
 
+func TestEnv(t *testing.T) {
+	file, err := config.Parse(`
+targets:
+  a:
+    env:
+      - name: LOOP_SERVER
+        value: https://chat.example.org
+      - name: PORT
+        value: 8080
+      - name: EMPTY
+        value: ""
+      - name: LOOP_TOKEN
+        command: pass show work/loop
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	machine, err := file.Machine("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []config.Variable{
+		{Name: "LOOP_SERVER", Value: "https://chat.example.org"},
+		{Name: "PORT", Value: "8080"},
+		{Name: "EMPTY"},
+		{Name: "LOOP_TOKEN", Command: "pass show work/loop"},
+	}
+	if !reflect.DeepEqual(machine.Env, want) {
+		t.Errorf("Env = %+v", machine.Env)
+	}
+}
+
 func TestSecrets(t *testing.T) {
 	file, err := config.Parse(`
 targets:
@@ -384,6 +418,12 @@ func TestParseRefuses(t *testing.T) {
 		{"a secret listed twice", "targets: {a: {secrets: [{path: ~/.netrc, command: a}, {path: ~/.netrc, command: b}]}}", "listed twice"},
 		{"a secret with a misspelt field", "targets: {a: {secrets: [{path: ~/.netrc, cmd: a}]}}", `unknown key "cmd"`},
 		{"a file both synced and secret", "targets: {a: {sync: [~/.netrc], secrets: [{path: ~/.netrc, command: pass show x}]}}", "both in sync and in secrets"},
+		{"a variable with a name no shell takes", "targets: {a: {env: [{name: MY-VAR, value: x}]}}", "a name is letters"},
+		{"a variable with no name", "targets: {a: {env: [{value: x}]}}", "a name is letters"},
+		{"a variable with nothing to be", "targets: {a: {env: [{name: A}]}}", "value, or command"},
+		{"a variable with a value and a command", "targets: {a: {env: [{name: A, value: x, command: y}]}}", "value, or command"},
+		{"a variable listed twice", "targets: {a: {env: [{name: A, value: x}, {name: A, value: y}]}}", "listed twice"},
+		{"a variable in the short spelling", "targets: {a: {env: [{A: x}]}}", `unknown key "A"`},
 		{"via nowhere", "targets: {a: {via: b}}", "no such target"},
 		{"via a chain", "targets: {a: {via: b}, b: {via: c}, c: }", "not a chain"},
 		{"via for a local VM", "targets: {a: {type: lima, via: b}, b: }", "via does not work for the lima type"},

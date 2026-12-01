@@ -31,6 +31,7 @@ import (
 
 	"github.com/danilrwx/box/internal/cli"
 	"github.com/danilrwx/box/internal/config"
+	"github.com/danilrwx/box/internal/env"
 	"github.com/danilrwx/box/internal/paste"
 	"github.com/danilrwx/box/internal/ssh"
 )
@@ -477,6 +478,53 @@ targets:
 
 	if got := w.err.String(); got != "box: secret ~/.config/gh/token: the store is locked\n" {
 		t.Errorf("stderr %q", got)
+	}
+}
+
+// The variables are one file, held like a secret, with box-env put beside it.
+func TestVariablesAreHeldForTheSession(t *testing.T) {
+	w := newWorld(t, `
+targets:
+  server:
+    env:
+      - {name: LOOP_SERVER, value: "https://chat.example.org"}
+      - {name: GH_TOKEN, command: fail}
+      - {name: LOOP_TOKEN, command: two lines}
+`)
+
+	if code := w.app.Run([]string{"server"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	want := []string{
+		`hold "$HOME"/'.local/state/box/env' = export LOOP_SERVER='https://chat.example.org'` + "\n" +
+			"export LOOP_TOKEN='first\nsecond'\n",
+		`session with password ""`,
+		`release "$HOME"/'.local/state/box/env'`,
+	}
+	if !reflect.DeepEqual(w.events, want) {
+		t.Errorf("events\n got %q\nwant %q", w.events, want)
+	}
+
+	if want := []string{`"$HOME"/'.local/bin/box-env' = ` + env.Script}; !reflect.DeepEqual(w.pushed, want) {
+		t.Errorf("pushed %q", w.pushed)
+	}
+
+	if got := w.err.String(); got != "box: env GH_TOKEN: the store is locked\n" {
+		t.Errorf("stderr %q", got)
+	}
+}
+
+// Without variables nothing of this is put on the machine.
+func TestNoVariablesNoWrapper(t *testing.T) {
+	w := newWorld(t, "targets: {server: }")
+
+	if code := w.app.Run([]string{"server"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	if len(w.pushed) != 0 {
+		t.Errorf("pushed %q", w.pushed)
 	}
 }
 

@@ -13,6 +13,7 @@ are.
 - [Screenshots](#screenshots)
 - [Files kept in step](#files-kept-in-step)
 - [Secrets for the length of a session](#secrets-for-the-length-of-a-session)
+- [Environment variables](#environment-variables)
 - [The SSH agent](#the-ssh-agent)
 - [Every key](#every-key)
 
@@ -305,6 +306,45 @@ that is already at the path is never replaced. The machine needs `bash`.
 While the session is open, anything running as you on the machine can read
 them. That is what a session is; the point is that nothing is left after it.
 
+## Environment variables
+
+Some programs take their key from the environment and nowhere else. `env` names
+the variables: a value as it is, or the command on your computer that prints it.
+
+```yaml
+targets:
+  vm:
+    env:
+      - name: LOOP_SERVER
+        value: https://chat.example.org
+      - name: LOOP_TOKEN
+        command: pass show work/loop
+```
+
+On the machine, start the program through `box-env`:
+
+```sh
+box-env loop-tui
+alias claude='box-env claude'
+```
+
+Only that program gets them. box does not export them into the session, and for
+a reason: a variable cannot be taken back. It is copied into every process that
+inherits it, and a multiplexer that outlives your connection would keep it for
+days. So the variables are a file in the machine's memory, held exactly as a
+[secret](#secrets-for-the-length-of-a-session) is, and gone with the session.
+What was started with `box-env` keeps its copy until it exits.
+
+It does not matter what holds the session: tmux, zellij, a plain shell, or a
+program started by something else entirely, a systemd unit or an editor.
+
+A shell that does want them all can ask: `eval "$(box-env)"` prints them as
+`export` lines. Without a session open there are none, and `box-env` runs the
+program as it is.
+
+box puts `box-env` in `~/.local/bin` on the machine; that directory has to be on
+the `PATH` there.
+
 ## The SSH agent
 
 ```yaml
@@ -336,5 +376,6 @@ signatures while you are connected; an agent that confirms every use
 | `images` | `false` to keep box's `xclip` and `wl-paste` off the machine |
 | `sync` | files kept the same on the machine |
 | `secrets` | files on the machine for the length of a session |
+| `env` | variables for programs started with `box-env` |
 | `ssh` | extra arguments for ssh |
 | `start`, `stop` | shell commands that bring the machine up and down |

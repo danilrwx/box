@@ -69,6 +69,8 @@ type Machine struct {
 	Sync []SyncFile
 	// Secrets are held in the order they are written.
 	Secrets []Secret
+	// Env are the variables box-env gives a program, in the order written.
+	Env []Variable
 }
 
 // Sudo is where a password may be needed on the way to a machine.
@@ -109,7 +111,15 @@ type Secret struct {
 	Command string
 }
 
+// Variable is an environment variable for the time of a session: its Value, or
+// the Command run on this computer for it.
+type Variable struct {
+	Name, Value, Command string
+}
+
 var (
+	// What a shell takes as the name of a variable.
+	variableRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	// What may be handed to ssh as a destination without being a target.
 	hostRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9][A-Za-z0-9._-]*)?$`)
 	sessionRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -500,6 +510,23 @@ func (t Target) finish(m Machine) (Machine, error) {
 		}
 
 		m.Secrets = append(m.Secrets, Secret{Path: rel, Command: entry.Command})
+	}
+
+	for _, entry := range t.Env {
+		variable := Variable{Name: entry.Name, Command: entry.Command}
+
+		switch {
+		case !variableRE.MatchString(entry.Name):
+			return Machine{}, fmt.Errorf("env %q: a name is letters, digits and _, not starting with a digit", entry.Name)
+		case slices.ContainsFunc(m.Env, func(v Variable) bool { return v.Name == entry.Name }):
+			return Machine{}, fmt.Errorf("env %s: listed twice", entry.Name)
+		case (entry.Value != nil) == (strings.TrimSpace(entry.Command) != ""):
+			return Machine{}, fmt.Errorf("env %s: give value, or command to get it with", entry.Name)
+		case entry.Value != nil:
+			variable.Value = *entry.Value
+		}
+
+		m.Env = append(m.Env, variable)
 	}
 
 	switch {

@@ -121,6 +121,19 @@ func Write(m config.Machine, home, rel string) []string {
 		"umask 077 && mkdir -p "+dir+" && cat > "+file+".box-new && mv "+file+".box-new "+file)
 }
 
+// Install is the command line that puts a program of box's own at rel on the
+// machine, from its standard input. The first lines of such a program say
+// whose it is; a file there that does not say so is someone else's and stays.
+func Install(m config.Machine, home, rel string) []string {
+	file := shell.QuoteHome("~/" + rel)
+	dir := shell.QuoteHome("~/" + filepath.Dir(rel))
+
+	return command(m, home, false,
+		"if [ -e "+file+" ] && ! grep -q '^# Put here by box\\.' "+file+" 2>/dev/null; then cat > /dev/null; "+
+			"echo "+shell.Quote("there is a file at ~/"+rel+" already; box will not replace it")+" >&2; exit 1; fi; "+
+			"mkdir -p "+dir+" && cat > "+file+".box-new && chmod 755 "+file+".box-new && mv "+file+".box-new "+file)
+}
+
 // keeper holds one secret on the machine for as long as someone feeds it lines.
 // The content lives in memory (the user's runtime directory, a tmpfs) behind a
 // link at the path the programs expect. When the input ends, or stays silent

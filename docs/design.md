@@ -281,7 +281,7 @@ needed, for as long as the session lives.
 |---|---|
 | SSH agent | the client's agent socket appears on the machine, through the session and not only through `ssh -A`, so it survives a change of carrier. The agent's own confirmation stays |
 | GPG agent | the client's restricted socket (`S.gpg-agent.extra`) becomes the machine's agent socket; the machine holds public keys only |
-| API keys and tokens | named in the config, read on the client from its keychain, `pass` or environment. Given to the session as environment variables, or on demand through a helper (`box secret NAME`) for tools that can call one: Claude Code's `apiKeyHelper`, a Git credential helper |
+| API keys and tokens | named in the config, read on the client from its keychain, `pass` or environment. Given to a program as environment variables through `box-env` (built: a session's environment cannot be taken back, a file in memory can), or on demand through a helper (`box secret NAME`) for tools that can call one: Claude Code's `apiKeyHelper`, a Git credential helper |
 | Git over HTTPS | `git credential` on the machine asks the client |
 | Browser logins | a link opens on the client, its `localhost` port forwarded first (see Features) |
 

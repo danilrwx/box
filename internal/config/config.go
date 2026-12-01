@@ -97,6 +97,11 @@ type Target struct {
 	// machine and are gone when the session ends or the connection is lost.
 	Secrets []SecretEntry `yaml:"secrets"`
 
+	// Env are environment variables for programs on the machine, there while a
+	// session is open: a name, and a value or the command on this computer that
+	// prints it. A program gets them when it is started through box-env.
+	Env []EnvEntry `yaml:"env"`
+
 	// Images lets a program on the machine paste an image from this computer's
 	// clipboard, a screenshot into a coding agent. It is on unless set to false:
 	// box then puts no xclip and wl-paste of its own on the machine.
@@ -265,6 +270,14 @@ func (e *SyncEntry) UnmarshalYAML(node *yaml.Node) error {
 type SecretEntry struct {
 	Path    string `yaml:"path"`
 	Command string `yaml:"command"`
+}
+
+// EnvEntry is one variable: its value as it is, or the command here that
+// prints it. A value may be empty, so it is told apart from one left out.
+type EnvEntry struct {
+	Name    string  `yaml:"name"`
+	Value   *string `yaml:"value"`
+	Command string  `yaml:"command"`
 }
 
 // decodeKnown decodes a mapping and refuses keys the struct does not have: a
