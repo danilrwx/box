@@ -26,8 +26,8 @@ runs the two commands a target names (see Backends).
 
 ```sh
 box                  # the session on the default target
-box xeon             # another target
-box xeon api         # a named session there
+box server             # another target
+box server api         # a named session there
 box ls               # targets and their state
 box up|down TARGET   # the commands the target names, if any
 box setup TARGET     # copy and run your setup script (planned)
@@ -43,7 +43,7 @@ targets:
   vm:                  # a VM on this computer
     preset: lima
 
-  xeon:                # just a host from ~/.ssh/config
+  server:                # just a host from ~/.ssh/config
 
   cluster:             # a VM in Deckhouse Virtualization
     preset: d8

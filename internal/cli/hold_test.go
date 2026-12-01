@@ -43,7 +43,7 @@ func newMachine(t *testing.T) machine {
 }
 
 func (m machine) keeper(rel string, size int, idle time.Duration) *exec.Cmd {
-	argv := ssh.Keep(config.Machine{Destination: "xeon"}, "/home/d", rel, size, idle)
+	argv := ssh.Keep(config.Machine{Destination: "server"}, "/home/d", rel, size, idle)
 
 	cmd := exec.Command("sh", "-c", argv[len(argv)-1])
 	cmd.Env = []string{"HOME=" + m.home, "XDG_RUNTIME_DIR=" + m.memory, "PATH=" + os.Getenv("PATH")}

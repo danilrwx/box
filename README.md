@@ -18,7 +18,7 @@ clipboard. In any terminal.
 </div>
 
 ```console
-$ box xeon
+$ box server
 ```
 
 That is the whole interface. No configuration is needed for a host that ssh
@@ -67,8 +67,8 @@ go install github.com/danilrwx/box/cmd/box@latest
 Then go somewhere:
 
 ```console
-$ box xeon          # a host from ~/.ssh/config: nothing to configure
-$ box xeon api      # a second session on the same machine
+$ box server          # a host from ~/.ssh/config: nothing to configure
+$ box server api      # a second session on the same machine
 ```
 
 The machine needs `tmux`. The client runs on macOS, Linux and OpenBSD.
@@ -85,7 +85,7 @@ targets:
     preset: lima
     dir: ~/w
 
-  xeon:                  # a host; its name is all ssh needs
+  server:                # a host; its name is all ssh needs
 
   build:
     host: build.example.com
@@ -106,8 +106,8 @@ $ box ls
   TARGET   PRESET  SSH
   build    ssh     dev@build.example.com
   cluster  d8      cloud@dev.danil
+  server   ssh     server
 * vm       lima    lima-default
-  xeon     ssh     xeon
 ```
 
 | Key | What it does |

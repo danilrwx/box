@@ -31,7 +31,7 @@ targets:
     preset: lima
     dir: ~/w
 
-  xeon:
+  server:
 
   build:
     host: build.example.com
@@ -64,7 +64,7 @@ func TestMachine(t *testing.T) {
 			Stop:    "limactl stop default",
 			Session: "work", Dir: "~/w",
 		},
-		"xeon": {Name: "xeon", Preset: "ssh", Destination: "xeon", Multiplex: true, Session: "work"},
+		"server": {Name: "server", Preset: "ssh", Destination: "server", Multiplex: true, Session: "work"},
 		"build": {
 			Name: "build", Preset: "ssh", Destination: "dev@build.example.com", Multiplex: true,
 			SSHArgs: []string{"-J", "jump", "-A"}, Start: "wake build", Session: "main",
@@ -75,7 +75,7 @@ func TestMachine(t *testing.T) {
 		},
 	}
 
-	if got := file.Names(); !reflect.DeepEqual(got, []string{"build", "cluster", "vm", "xeon"}) {
+	if got := file.Names(); !reflect.DeepEqual(got, []string{"build", "cluster", "server", "vm"}) {
 		t.Errorf("Names = %q", got)
 	}
 
@@ -99,7 +99,7 @@ func TestAHostNeedsNoConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for name, destination := range map[string]string{"xeon": "xeon", "dev@build.example.com": "dev@build.example.com"} {
+	for name, destination := range map[string]string{"server": "server", "dev@build.example.com": "dev@build.example.com"} {
 		machine, err := file.Machine(name)
 		if err != nil || machine.Destination != destination || machine.Session != "work" || !machine.Multiplex {
 			t.Errorf("%s: %+v, %v", name, machine, err)
@@ -210,7 +210,7 @@ func TestDefaultName(t *testing.T) {
 		name, text, want, problem string
 	}{
 		{"named", example, "vm", ""},
-		{"the only target", "targets: {xeon: }", "xeon", ""},
+		{"the only target", "targets: {server: }", "server", ""},
 		{"nothing configured", "", "", "no targets"},
 		{"several and no default", "targets: {a: , b: }", "", "no default"},
 	}

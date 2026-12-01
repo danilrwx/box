@@ -6,7 +6,7 @@
   <rect x="32" y="52" width="250" height="196" rx="10" fill="#161b22" stroke="#30363d"/>
   <text x="52" y="82" fill="#e6edf3" font-size="15" font-weight="700">this computer</text>
   <text x="52" y="104" fill="#8b949e" font-size="12">macOS · Debian · OpenBSD</text>
-  <text x="52" y="142" fill="#3fb950" font-size="14">$ box xeon</text>
+  <text x="52" y="142" fill="#3fb950" font-size="14">$ box server</text>
   <text x="52" y="176" fill="#8b949e" font-size="12">your terminal, any terminal</text>
   <text x="52" y="196" fill="#8b949e" font-size="12">your clipboard</text>
   <text x="52" y="216" fill="#8b949e" font-size="12">your SSH key and agent</text>
