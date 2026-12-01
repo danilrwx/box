@@ -18,7 +18,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/danilrwx/box/internal/env"
@@ -113,7 +112,68 @@ func TestWithoutASession(t *testing.T) {
 
 func TestRenderIsOneLineForEach(t *testing.T) {
 	got := string(env.Render([]env.Var{{Name: "A", Value: "1"}, {Name: "B", Value: "2"}}))
-	if got != "export A='1'\nexport B='2'\n" || strings.Count(got, "\n") != 2 {
+	if got != "# box: A B\nexport A='1'\nexport B='2'\n" {
 		t.Errorf("Render = %q", got)
+	}
+}
+
+// A shell with the hook has the variables while the file is there, takes new
+// ones when another session brings them, and drops them when it is gone. What
+// the last command returned is still there for the prompt to show.
+func TestTheHookFollowsTheSession(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh"} {
+		t.Run(shell, func(t *testing.T) {
+			if _, err := exec.LookPath(shell); err != nil {
+				t.Skip(shell + " is not installed")
+			}
+
+			home, wrapper := machine(t, nil)
+			file := filepath.Join(home, env.File)
+
+			// A session's file is a link into memory, new for each session.
+			session := func(n string, vars []env.Var) string {
+				mem := filepath.Join(home, "mem"+n)
+				if err := os.WriteFile(mem, env.Render(vars), 0o600); err != nil {
+					t.Fatal(err)
+				}
+
+				return "ln -sfn " + mem + " " + file + "\n"
+			}
+
+			show := `printf '%s|%s|%s\n' "${A-unset}" "${B-unset}" "${MINE-unset}"` + "\n"
+			// prompt is what the shell does before a prompt, here by hand.
+			prompt := "_box_env\n"
+			if shell == "bash" {
+				prompt = `eval "$PROMPT_COMMAND"` + "\n"
+			}
+
+			script := "MINE=kept\n" +
+				`eval "$(` + wrapper + ` --hook)"` + "\n" + show +
+				session("1", []env.Var{{Name: "A", Value: "it's one"}, {Name: "B", Value: "two\nlines"}}) + prompt + show +
+				session("2", []env.Var{{Name: "A", Value: "again"}}) + prompt + show +
+				"rm " + file + "\n" + prompt + show +
+				"false\n" + prompt + "echo rc=$?\n" +
+				`eval "$(` + wrapper + ` --hook)"` + "\n" + `echo "hooks=$(printf %s "${PROMPT_COMMAND-}${precmd_functions-}" | grep -o _box_env | wc -l | tr -d ' ')"` + "\n"
+
+			got := run(t, home, shell, "-c", script)
+			want := "unset|unset|kept\n" +
+				"it's one|two\nlines|kept\n" +
+				"again|unset|kept\n" +
+				"unset|unset|kept\n" +
+				"rc=1\nhooks=1\n"
+
+			if got != want {
+				t.Errorf("the shell saw\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+// A shell that starts while a session is open has them from its first line.
+func TestTheHookLoadsAtOnce(t *testing.T) {
+	home, wrapper := machine(t, []env.Var{{Name: "A", Value: "1"}})
+
+	if got := run(t, home, "bash", "-c", `eval "$(`+wrapper+` --hook)"; echo "$A"`); got != "1\n" {
+		t.Errorf("the shell saw %q", got)
 	}
 }

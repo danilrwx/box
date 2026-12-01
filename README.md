@@ -130,7 +130,7 @@ on a machine that already has them. The [guide](docs/guide.md) has every key.
 | **Screenshots** | A program that asks `xclip` or `wl-paste` for an image gets the one on your clipboard. Only images, only when asked. |
 | **Files** (`sync`) | Files made on your computer and needed there, an SSH certificate or a list of hosts, are kept the same on the machine while you work. |
 | **Secrets** (`secrets`) | A token from your password manager is on the machine, in memory, for as long as the session lasts, and gone within half a minute of a connection that died. |
-| **Variables** (`env`) | An API key reaches the program you start with `box-env`, and only that program. Nothing is exported into every shell, and nothing is left after the session. |
+| **Variables** (`env`) | An API key is in your shells on the machine while the session is open and unset at the next prompt after it ends, or given to one program alone with `box-env`. |
 | **The SSH agent** (`agent`) | Git and ssh on the machine use the key that stays on your computer. |
 
 Each is explained in the [guide](docs/guide.md).

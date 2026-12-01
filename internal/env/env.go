@@ -17,8 +17,9 @@
 // A variable cannot be taken back: it is copied into every process that
 // inherits it and stays there until the process ends. So box does not put them
 // into the session's environment. They are a file in the machine's memory for
-// as long as the session lasts (the same keeper as for secrets), and a program
-// gets them when it is started through box-env.
+// as long as the session lasts (the same keeper as for secrets). A shell with
+// box-env's hook loads them before a prompt and drops them when the file is
+// gone; a program started through box-env gets them alone.
 package env
 
 import (
@@ -45,9 +46,18 @@ type Var struct {
 
 // Render writes the variables as a file for a POSIX shell to read: one
 // "export NAME='value'" for each. A value may hold anything, quotes and line
-// feeds included.
+// feeds included. The first line lists the names, for a shell that will have
+// to unset them one day.
 func Render(vars []Var) []byte {
 	var file strings.Builder
+
+	file.WriteString("# box:")
+
+	for _, v := range vars {
+		file.WriteString(" " + v.Name)
+	}
+
+	file.WriteString("\n")
 
 	for _, v := range vars {
 		file.WriteString("export " + v.Name + "='" + strings.ReplaceAll(v.Value, "'", `'\''`) + "'\n")

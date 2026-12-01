@@ -325,26 +325,30 @@ targets:
         command: pass show work/loop
 ```
 
-On the machine, start the program through `box-env`:
+On the machine, add one line to `~/.bashrc` or `~/.zshrc`:
+
+```sh
+eval "$(box-env --hook)"
+```
+
+Every shell then has the variables while a session is open. Before each prompt
+the shell looks again: after you leave, or after the connection dies, they are
+unset at the next prompt, in every pane a multiplexer kept alive; when you come
+back they return, with new values if those changed.
+
+A variable cannot be taken back from a program that is already running: what
+you started keeps its copy until it exits. That is why box does not put the
+variables into the session itself, where a multiplexer would keep them for
+days. They are a file in the machine's memory, held exactly as a
+[secret](#secrets-for-the-length-of-a-session) is, and the shells follow it.
+
+To give them to one program and nothing else, leave the line out and start the
+program through `box-env`. This also works where there is no shell, in a
+systemd unit or an editor's task:
 
 ```sh
 box-env loop-tui
-alias claude='box-env claude'
 ```
-
-Only that program gets them. box does not export them into the session, and for
-a reason: a variable cannot be taken back. It is copied into every process that
-inherits it, and a multiplexer that outlives your connection would keep it for
-days. So the variables are a file in the machine's memory, held exactly as a
-[secret](#secrets-for-the-length-of-a-session) is, and gone with the session.
-What was started with `box-env` keeps its copy until it exits.
-
-It does not matter what holds the session: tmux, zellij, a plain shell, or a
-program started by something else entirely, a systemd unit or an editor.
-
-A shell that does want them all can ask: `eval "$(box-env)"` prints them as
-`export` lines. Without a session open there are none, and `box-env` runs the
-program as it is.
 
 box puts `box-env` in `~/.local/bin` on the machine; that directory has to be on
 the `PATH` there.

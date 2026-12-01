@@ -497,7 +497,7 @@ targets:
 	}
 
 	want := []string{
-		`hold "$HOME"/'.local/state/box/env' = export LOOP_SERVER='https://chat.example.org'` + "\n" +
+		`hold "$HOME"/'.local/state/box/env' = # box: LOOP_SERVER LOOP_TOKEN` + "\n" + `export LOOP_SERVER='https://chat.example.org'` + "\n" +
 			"export LOOP_TOKEN='first\nsecond'\n",
 		`session with password ""`,
 		`release "$HOME"/'.local/state/box/env'`,
