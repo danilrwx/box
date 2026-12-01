@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -36,6 +37,12 @@ type App struct {
 	Attach func(argv []string, onCopy func(text []byte) bool) (int, error)
 	// Local runs a shell line on this computer.
 	Local func(line string) error
+	// Push runs ssh with argv and content on its standard input.
+	Push func(argv []string, content []byte) error
+	// ReadFile reads a file of this computer.
+	ReadFile func(path string) ([]byte, error)
+	// SyncEvery is how often the sync files are looked at during a session.
+	SyncEvery time.Duration
 
 	// code is what the session on the machine exited with.
 	code int
@@ -51,6 +58,10 @@ func Main() int {
 		GOOS:     runtime.GOOS,
 		Attach:   attach,
 		Local:    local,
+		Push:     push,
+		ReadFile: os.ReadFile,
+
+		SyncEvery: 3 * time.Second,
 	}
 
 	return app.Run(os.Args[1:])
@@ -277,6 +288,29 @@ func (a *App) session(args []string) error {
 		}
 	}
 
+	if len(machine.Sync) > 0 {
+		files := a.syncer(machine)
+
+		// Before the session: a problem can still be said out loud.
+		if err := files.once(); err != nil {
+			fmt.Fprintf(a.Stderr, "box: %v\n", err)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+
+		go func() {
+			defer close(done)
+
+			files.watch(ctx, a.SyncEvery)
+		}()
+
+		defer func() {
+			cancel()
+			<-done
+		}()
+	}
+
 	a.code, err = a.Attach(ssh.Attach(machine, a.Getenv("HOME"), session), a.copier())
 
 	return err
@@ -312,6 +346,17 @@ func attach(argv []string, onCopy func([]byte) bool) (int, error) {
 	}
 
 	return code, err
+}
+
+func push(argv []string, content []byte) error {
+	cmd := exec.Command("ssh", argv...)
+	cmd.Stdin = bytes.NewReader(content)
+
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
+	}
+
+	return nil
 }
 
 func local(line string) error {

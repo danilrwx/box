@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/danilrwx/box/internal/config"
+	"github.com/danilrwx/box/internal/shell"
 )
 
 // Args are the arguments every ssh to the machine starts with, up to and not
@@ -58,33 +59,27 @@ func Attach(m config.Machine, home, session string) []string {
 	return append(args, TmuxCommand(session, m.Dir))
 }
 
+// Write is the argument list that replaces the file at rel, a path under the
+// home on the machine, with what ssh reads on its standard input. The file is
+// private to the user and appears whole or not at all.
+func Write(m config.Machine, home, rel string) []string {
+	file := shell.QuoteHome("~/" + rel)
+	dir := shell.QuoteHome("~/" + filepath.Dir(rel))
+
+	command := "umask 077 && mkdir -p " + dir + " && cat > " + file + ".box-new && mv " + file + ".box-new " + file
+
+	return append(Args(m, home), m.Destination, command)
+}
+
 // TmuxCommand attaches to the session, creating it in dir first if it is not
 // there. It is a line for the remote shell.
 func TmuxCommand(session, dir string) string {
-	command := "exec tmux new-session -A -s " + Quote(session)
+	command := "exec tmux new-session -A -s " + shell.Quote(session)
 	if dir != "" {
-		command += " -c " + quoteDir(dir)
+		command += " -c " + shell.QuoteHome(dir)
 	}
 
 	return command
-}
-
-// Quote makes s one word for a POSIX shell.
-func Quote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-// quoteDir keeps a leading ~/ meaning the remote home.
-func quoteDir(dir string) string {
-	if dir == "~" {
-		return `"$HOME"`
-	}
-
-	if rest, ok := strings.CutPrefix(dir, "~/"); ok {
-		return `"$HOME"/` + Quote(rest)
-	}
-
-	return Quote(dir)
 }
 
 func expandHome(arg, home string) string {

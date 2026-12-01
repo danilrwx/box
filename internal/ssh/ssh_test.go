@@ -15,7 +15,9 @@
 package ssh_test
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -63,20 +65,6 @@ func TestAttach(t *testing.T) {
 	}
 }
 
-// The shell on the other side must see exactly the words we meant.
-func TestQuoteSurvivesAShell(t *testing.T) {
-	for _, word := range []string{"plain", "two words", "it's", `a"b$HOME;rm -rf /`, "", "ёж\tтаб"} {
-		out, err := exec.Command("sh", "-c", "printf %s "+ssh.Quote(word)).Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if string(out) != word {
-			t.Errorf("Quote(%q) reached the shell as %q", word, out)
-		}
-	}
-}
-
 func TestTmuxCommandDir(t *testing.T) {
 	tests := map[string]string{
 		"":          "exec tmux new-session -A -s 'work'",
@@ -104,5 +92,41 @@ func TestTmuxCommandDir(t *testing.T) {
 
 	if string(out) != "/remote/home/my code" {
 		t.Errorf("the directory reached tmux as %q", out)
+	}
+}
+
+// What Write asks the machine to run must leave exactly the file, whole.
+func TestWriteReplacesTheFile(t *testing.T) {
+	home := t.TempDir()
+	argv := ssh.Write(config.Machine{Destination: "xeon"}, "/home/d", ".ssh/my hosts/flint_config")
+
+	if argv[0] != "xeon" || len(argv) != 2 {
+		t.Fatalf("argv = %q", argv)
+	}
+
+	for _, content := range []string{"first\n", "second, shorter"} {
+		cmd := exec.Command("sh", "-c", argv[1])
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		cmd.Stdin = strings.NewReader(content)
+
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+
+		dir := filepath.Join(home, ".ssh", "my hosts")
+
+		got, err := os.ReadFile(filepath.Join(dir, "flint_config"))
+		if err != nil || string(got) != content {
+			t.Fatalf("the file is %q, %v", got, err)
+		}
+
+		entries, _ := os.ReadDir(dir)
+		if info, _ := os.Stat(dir); len(entries) != 1 || info.Mode().Perm() != 0o700 {
+			t.Errorf("the directory has %d entries, mode %v", len(entries), info.Mode().Perm())
+		}
+
+		if info, _ := os.Stat(filepath.Join(dir, "flint_config")); info.Mode().Perm() != 0o600 {
+			t.Errorf("the file has mode %v", info.Mode().Perm())
+		}
 	}
 }

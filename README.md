@@ -115,6 +115,8 @@ $ box ls
 | `host`, `user` | where ssh goes; `host` defaults to the target's name |
 | `instance` | the Lima instance, `default` when left out |
 | `vm`, `namespace` | the virtual machine for `d8` |
+| `via` | another target to go through: the jump, or the `d8` command, runs there instead of on this computer |
+| `sync` | files under your home that box keeps the same on the machine |
 | `ssh` | extra arguments for ssh |
 | `agent` | `true` forwards the SSH agent, `false` forbids it; unset leaves it to ssh |
 | `start`, `stop` | shell commands that bring the machine up and down; `start` runs before every connection, so it must be safe to repeat |
@@ -122,6 +124,46 @@ $ box ls
 | `tmux` | `false` for a plain login shell |
 
 A misspelt key is an error, not a setting that silently does nothing.
+
+### What is made here and needed there
+
+Some things are produced on your computer and used on the machine: an SSH
+certificate that a company tool signs every hour, the list of hosts it writes.
+Installing and registering that tool on every machine is the wrong answer.
+`sync` sends the files instead:
+
+```toml
+[target.vm]
+preset = "lima"
+agent = true
+sync = ["~/.ssh/id_ed25519-cert.pub", "~/.ssh/work_hosts"]
+```
+
+They are copied to the same path under the home on the machine when a session
+opens, and again whenever they change while it is open. The private key never
+travels: ssh on the machine uses the certificate with the key in your forwarded
+agent. Do not list secrets here; a synced file is a file on the machine.
+
+### Nothing but ssh on this computer
+
+A VM in a cluster needs the `d8` binary and a kubeconfig to be reached (`d8`
+talks to the cluster itself; `kubectl` is not needed). They do not have to live
+on your laptop. With `via`, the command runs on a machine that already has them:
+
+```toml
+[target.vm]
+preset = "lima"
+
+[target.cluster]
+preset = "d8"
+vm = "dev"
+namespace = "danil"
+user = "cloud"
+via = "vm"               # d8 and the kubeconfig stay in the VM
+```
+
+`box cluster` brings the VM up, and ssh reaches the cluster VM through it. The
+same key makes any target a jump host for another.
 
 ## The clipboard
 
@@ -150,7 +192,8 @@ Nothing is installed on the machine for this.
 | ✅ | sessions in tmux, named and default targets, hosts without configuration |
 | ✅ | the clipboard from the machine, in any terminal |
 | ✅ | one kept connection per machine |
-| ✅ | presets: `ssh`, `lima`, `d8` |
+| ✅ | presets: `ssh`, `lima`, `d8`; a target reached through another (`via`) |
+| ✅ | files kept in step on the machine (`sync`): certificates, host lists |
 | ⏳ | screenshots: paste an image from your clipboard into an agent on the machine |
 | ⏳ | links: `xdg-open` on the machine opens your browser, `localhost` logins included |
 | ⏳ | ports: a web UI started on the machine answers on your `localhost` |
