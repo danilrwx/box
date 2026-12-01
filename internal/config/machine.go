@@ -17,8 +17,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/danilrwx/box/internal/shell"
@@ -46,6 +48,15 @@ type Machine struct {
 
 	// Sync are paths relative to the home, the same on both sides.
 	Sync []string
+	// Secrets are in the order of their paths.
+	Secrets []Secret
+}
+
+// Secret is a file for the time of a session: Path relative to the home on the
+// machine, Command run on this computer for its content.
+type Secret struct {
+	Path    string
+	Command string
 }
 
 var (
@@ -249,12 +260,29 @@ func (t Target) finish(m Machine) (Machine, error) {
 	m.SSHArgs = append(m.SSHArgs, t.SSH...)
 
 	for _, path := range t.Sync {
-		rel, ok := strings.CutPrefix(path, "~/")
-		if !ok || rel == "" || filepath.Clean(rel) != rel || strings.HasPrefix(rel, "..") {
-			return Machine{}, fmt.Errorf("sync %q: a plain path under the home, like ~/.ssh/known", path)
+		rel, err := underHome("sync", path)
+		if err != nil {
+			return Machine{}, err
 		}
 
 		m.Sync = append(m.Sync, rel)
+	}
+
+	for _, path := range slices.Sorted(maps.Keys(t.Secrets)) {
+		rel, err := underHome("secrets", path)
+		if err != nil {
+			return Machine{}, err
+		}
+
+		if slices.Contains(m.Sync, rel) {
+			return Machine{}, fmt.Errorf("%q is both in sync and in secrets", path)
+		}
+
+		if strings.TrimSpace(t.Secrets[path]) == "" {
+			return Machine{}, fmt.Errorf("secrets %q: no command to get it with", path)
+		}
+
+		m.Secrets = append(m.Secrets, Secret{Path: rel, Command: t.Secrets[path]})
 	}
 
 	switch {
@@ -289,6 +317,16 @@ func (t Target) finish(m Machine) (Machine, error) {
 	}
 
 	return m, nil
+}
+
+// underHome takes "~/dir/file" and returns "dir/file".
+func underHome(key, path string) (string, error) {
+	rel, ok := strings.CutPrefix(path, "~/")
+	if !ok || rel == "" || filepath.Clean(rel) != rel || strings.HasPrefix(rel, "..") {
+		return "", fmt.Errorf("%s %q: a plain path under the home, like ~/.config/app/token", key, path)
+	}
+
+	return rel, nil
 }
 
 // ValidSession reports whether name can be a tmux session name here.

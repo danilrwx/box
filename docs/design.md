@@ -220,6 +220,23 @@ certificate and the list. ssh there pairs the certificate with the private key
 in the forwarded agent. For now the files are sent over ssh while a session is
 open; the daemon will keep them in step without one.
 
+Secrets that a program will only read from a file get the middle way, `secrets`:
+the content comes from a command on the client (a password manager), lives in
+the machine's memory (the runtime directory, a tmpfs) behind a link at the path,
+and a keeper process there removes both when its input ends or stays silent for
+thirty seconds. Ending and dying look the same to it, which is the point: the
+client does not have to be alive to clean up. What it cannot do: keep the secret
+from other processes of the same user while the session lasts, survive the
+keeper being killed (the next session should sweep such leftovers; not done
+yet), or keep memory out of swap where the machine has swap.
+
+Encrypting the file on the machine instead was considered and dropped: a
+program needs the plain bytes somewhere, so the plain copy is what has to be
+guarded, and the key would come from the client anyway.
+
+So there are three kinds, by how long the machine has them: `sync` always,
+`secrets` for a session, on demand for one use.
+
 Two things to keep in mind. A variable given to tmux lives in the tmux server
 after we disconnect, so a helper that asks each time is better wherever the tool
 supports one. And whoever is root on the machine can use everything forwarded

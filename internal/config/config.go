@@ -68,6 +68,12 @@ type Target struct {
 	// there: a signed SSH certificate, a list of hosts.
 	Sync []string `toml:"sync"`
 
+	// Secrets are files that exist on the machine only while a session is open:
+	// the path under the home there, and the command on this computer that
+	// prints the content (a password manager). They are kept in memory on the
+	// machine and are gone when the session ends or the connection is lost.
+	Secrets map[string]string `toml:"secrets"`
+
 	// SSH are extra arguments for ssh, before the host.
 	SSH []string `toml:"ssh"`
 

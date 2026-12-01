@@ -18,8 +18,10 @@
 package ssh
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/danilrwx/box/internal/config"
 	"github.com/danilrwx/box/internal/shell"
@@ -69,6 +71,40 @@ func Write(m config.Machine, home, rel string) []string {
 	command := "umask 077 && mkdir -p " + dir + " && cat > " + file + ".box-new && mv " + file + ".box-new " + file
 
 	return append(Args(m, home), m.Destination, command)
+}
+
+// keeper holds one secret on the machine for as long as someone feeds it lines.
+// The content lives in memory (the user's runtime directory, a tmpfs) behind a
+// link at the path the programs expect. When the input ends, or stays silent
+// for longer than the idle time, both are removed: a session that ended and a
+// connection that died look the same from here.
+//
+// A real file at the path is never replaced, and a link that a newer session
+// has pointed elsewhere is left to it.
+const keeper = `set -eu
+umask 077
+link=%s size=%d idle=%d
+if [ -e "$link" ] && [ ! -L "$link" ]; then
+  echo "there is a file at $link already; box will not replace it" >&2
+  exit 1
+fi
+dir=${XDG_RUNTIME_DIR:-/dev/shm}/box
+mkdir -p "$dir" "$(dirname "$link")"
+mem=$(mktemp "$dir/XXXXXXXXXX")
+trap 'rm -f "$mem"; [ "$(readlink "$link" 2>/dev/null)" != "$mem" ] || rm -f "$link"' EXIT
+head -c "$size" > "$mem"
+ln -sfn "$mem" "$link"
+echo ready
+while IFS= read -r -t "$idle" _; do :; done
+`
+
+// Keep is the argument list that holds a secret at rel on the machine. ssh
+// reads size bytes of content on its standard input, answers "ready", and then
+// expects a line more often than every idle seconds.
+func Keep(m config.Machine, home, rel string, size int, idle time.Duration) []string {
+	script := fmt.Sprintf(keeper, shell.QuoteHome("~/"+rel), size, int(idle.Seconds()))
+
+	return append(Args(m, home), m.Destination, "exec bash -c "+shell.Quote(script))
 }
 
 // TmuxCommand attaches to the session, creating it in dir first if it is not

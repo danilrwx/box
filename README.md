@@ -117,6 +117,7 @@ $ box ls
 | `vm`, `namespace` | the virtual machine for `d8` |
 | `via` | another target to go through: the jump, or the `d8` command, runs there instead of on this computer |
 | `sync` | files under your home that box keeps the same on the machine |
+| `secrets` | files that exist on the machine only while a session is open |
 | `ssh` | extra arguments for ssh |
 | `agent` | `true` forwards the SSH agent, `false` forbids it; unset leaves it to ssh |
 | `start`, `stop` | shell commands that bring the machine up and down; `start` runs before every connection, so it must be safe to repeat |
@@ -143,6 +144,27 @@ They are copied to the same path under the home on the machine when a session
 opens, and again whenever they change while it is open. The private key never
 travels: ssh on the machine uses the certificate with the key in your forwarded
 agent. Do not list secrets here; a synced file is a file on the machine.
+
+### Secrets for the length of a session
+
+A token that a program insists on reading from a file should not stay on the
+machine after you leave. `secrets` names the file there and the command here
+that prints it, your password manager:
+
+```toml
+[target.vm.secrets]
+"~/.netrc" = "pass show work/netrc"
+"~/.config/gh/token" = "gopass show -o gh/token"
+```
+
+When a session opens, box runs the commands on your computer (the store asks
+for its passphrase as usual) and puts the results in the machine's memory, never
+on its disk, behind a link at the path. They are removed when the session ends,
+and within half a minute of a connection that died. A file that is already at
+the path is never replaced.
+
+While the session is open, anything running as you on the machine can read
+them. That is what a session is; the point is that nothing is left after it.
 
 ### Nothing but ssh on this computer
 
@@ -194,10 +216,11 @@ Nothing is installed on the machine for this.
 | ✅ | one kept connection per machine |
 | ✅ | presets: `ssh`, `lima`, `d8`; a target reached through another (`via`) |
 | ✅ | files kept in step on the machine (`sync`): certificates, host lists |
+| ✅ | secrets from your password manager, on the machine for the session only |
 | ⏳ | screenshots: paste an image from your clipboard into an agent on the machine |
 | ⏳ | links: `xdg-open` on the machine opens your browser, `localhost` logins included |
 | ⏳ | ports: a web UI started on the machine answers on your `localhost` |
-| ⏳ | credentials on demand: API keys, Git, the GPG agent, with nothing stored on the machine |
+| ⏳ | credentials on demand: API keys, Git, the GPG agent, never written anywhere |
 | ⏳ | a session that survives a new network or a sleeping laptop without a new login |
 
 ## Commands
