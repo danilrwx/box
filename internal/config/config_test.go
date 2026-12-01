@@ -71,6 +71,7 @@ func TestMachine(t *testing.T) {
 		},
 		"cluster": {
 			Name: "cluster", Type: "d8", Label: "VM dev in namespace team", Destination: "cloud@dev.team", Multiplex: true,
+			Reach:   "d8 v port-forward --stdio=true %h %p",
 			SSHArgs: []string{"-o", "ProxyCommand=d8 v port-forward --stdio=true %h %p", "-a"},
 		},
 	}
@@ -144,7 +145,7 @@ targets:
 	}
 
 	wantArgs := []string{
-		"-o", `ProxyCommand='ssh' '-F' "$HOME"/'.lima/default/ssh.config' 'lima-default' 'd8 v port-forward --stdio=true %h %p'`,
+		"-o", `ProxyCommand='ssh' '-F' "$HOME"/'.lima/default/ssh.config' '-a' 'lima-default' 'd8 v port-forward --stdio=true %h %p'`,
 		"-A",
 	}
 	if !reflect.DeepEqual(cluster.SSHArgs, wantArgs) || cluster.Destination != "cloud@dev.team" {
@@ -162,10 +163,64 @@ targets:
 	}
 
 	wantArgs = []string{
-		"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-%%C' '-o' 'ControlPersist=10m' 'jump.example.com' -W %h:%p`,
+		"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-%%C' '-o' 'ControlPersist=10m' '-a' 'jump.example.com' -W %h:%p`,
 	}
 	if !reflect.DeepEqual(inner.SSHArgs, wantArgs) || inner.Start != "" {
 		t.Errorf("inner: %q, start %q", inner.SSHArgs, inner.Start)
+	}
+}
+
+// The cluster credentials on the machine in the middle are root's: the command
+// there runs under sudo, and box itself stands in front to hand the password in.
+func TestViaWithSudo(t *testing.T) {
+	file, err := config.Parse(`
+targets:
+  master-0:
+    host: master.example.com
+    sudo: true
+    sudo_password: pass show sudo
+  dev:
+    type: d8
+    vm: dev-vm
+    namespace: team
+    via: master-0
+  inner:
+    host: 10.0.0.5
+    via: master-0
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dev, err := file.Machine("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	proxy := dev.SSHArgs[1]
+	for _, want := range []string{
+		`ProxyCommand="${BOX_EXE:-box}" _proxy 'ssh' `,
+		`'-a' 'master.example.com' `,
+		`if ! sudo -n true 2>/dev/null; then printf \"%%s\\n\" \"\$p\" | sudo -S -p \"\" -v || exit 1; fi; `,
+		`sudo -n d8 v port-forward --stdio=true %h %p"`,
+	} {
+		if !strings.Contains(proxy, want) {
+			t.Errorf("the ProxyCommand has no %s:\n%s", want, proxy)
+		}
+	}
+
+	if dev.Sudo == nil || dev.Sudo.On.Name != "master-0" || dev.Sudo.PasswordCommand != "pass show sudo" {
+		t.Errorf("Sudo = %+v", dev.Sudo)
+	}
+
+	// A plain jump through the same machine needs no rights there.
+	inner, err := file.Machine("inner")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if inner.Sudo != nil || strings.Contains(inner.SSHArgs[1], "sudo") {
+		t.Errorf("a jump was put under sudo: %q", inner.SSHArgs)
 	}
 }
 
@@ -175,7 +230,9 @@ targets:
   a:
     sync:
       - ~/.ssh/id_ed25519-cert.pub
-      - ~/.ssh/flint_config: ~/.ssh/config.d/flint
+      - from: ~/.ssh/flint_config
+        to: ~/.ssh/config.d/flint
+      - from: ~/.ssh/same
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +246,7 @@ targets:
 	want := []config.SyncFile{
 		{Here: ".ssh/id_ed25519-cert.pub", There: ".ssh/id_ed25519-cert.pub"},
 		{Here: ".ssh/flint_config", There: ".ssh/config.d/flint"},
+		{Here: ".ssh/same", There: ".ssh/same"},
 	}
 	if !reflect.DeepEqual(machine.Sync, want) {
 		t.Errorf("Sync = %+v", machine.Sync)
@@ -196,7 +254,15 @@ targets:
 }
 
 func TestSecrets(t *testing.T) {
-	file, err := config.Parse("targets:\n  a:\n    secrets:\n      ~/.netrc: pass show work/netrc\n      ~/.config/gh/token: gopass show -o gh")
+	file, err := config.Parse(`
+targets:
+  a:
+    secrets:
+      - path: ~/.netrc
+        command: pass show work/netrc
+      - path: ~/.config/gh/token
+        command: gopass show -o gh
+`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,8 +273,8 @@ func TestSecrets(t *testing.T) {
 	}
 
 	want := []config.Secret{
-		{Path: ".config/gh/token", Command: "gopass show -o gh"},
 		{Path: ".netrc", Command: "pass show work/netrc"},
+		{Path: ".config/gh/token", Command: "gopass show -o gh"},
 	}
 	if !reflect.DeepEqual(machine.Secrets, want) {
 		t.Errorf("Secrets = %+v", machine.Secrets)
@@ -256,22 +322,33 @@ func TestParseRefuses(t *testing.T) {
 		{"d8 without a namespace", "targets: {a: {type: d8, vm: dev}}", "vm and namespace"},
 		{"d8 names that would break the command", "targets: {a: {type: d8, vm: a b, namespace: n}}", "vm and namespace"},
 		{"lima with a host", "targets: {a: {type: lima, host: x}}", "instance only"},
-		{"ssh with an instance", "targets: {a: {instance: x}}", "lima and d8"},
+		{"ssh with an instance", "targets: {a: {instance: x}}", "belong to other types"},
 		{"a session with spaces", "targets: {a: {session: a b}}", "session"},
-		{"a session without tmux", "targets: {a: {tmux: false, session: a}}", "need tmux"},
+		{"a session without tmux", "targets: {a: {tmux: false, session: a}}", "needs tmux"},
 		{"sync outside the home", "targets: {a: {sync: [/etc/passwd]}}", "under the home"},
 		{"sync climbing out", "targets: {a: {sync: [~/../x]}}", "under the home"},
 		{"sync of the home itself", "targets: {a: {sync: [~/]}}", "under the home"},
-		{"sync to a place outside the home", "targets: {a: {sync: [{~/x: /etc/x}]}}", "under the home"},
-		{"sync entry that is neither", "targets: {a: {sync: [[a, b]]}}", "here: there"},
-		{"sync entry with two pairs", "targets: {a: {sync: [{~/a: ~/b, ~/c: ~/d}]}}", "here: there"},
+		{"sync to a place outside the home", "targets: {a: {sync: [{from: ~/x, to: /etc/x}]}}", "under the home"},
+		{"sync entry that is a list", "targets: {a: {sync: [[~/a, ~/b]]}}", "yaml"},
+		{"sync entry in the old spelling", "targets: {a: {sync: [{~/a: ~/b}]}}", "not found"},
+		{"sync entry with only a destination", "targets: {a: {sync: [{to: ~/b}]}}", `"from"`},
+		{"sync entry with a misspelt field", "targets: {a: {sync: [{from: ~/a, too: ~/b}]}}", "field too not found"},
 		{"the old word for type", "targets: {a: {preset: lima}}", "field preset not found"},
-		{"a secret outside the home", "targets: {a: {secrets: {/etc/x: pass show x}}}", "under the home"},
-		{"a secret with no command", "targets: {a: {secrets: {~/.netrc: ' '}}}", "no command"},
-		{"a file both synced and secret", "targets: {a: {sync: [~/.netrc], secrets: {~/.netrc: pass show x}}}", "both in sync and in secrets"},
+		{"a secret outside the home", "targets: {a: {secrets: [{path: /etc/x, command: pass show x}]}}", "under the home"},
+		{"a secret with no command", "targets: {a: {secrets: [{path: ~/.netrc}]}}", "no command"},
+		{"a secret listed twice", "targets: {a: {secrets: [{path: ~/.netrc, command: a}, {path: ~/.netrc, command: b}]}}", "listed twice"},
+		{"a secret with a misspelt field", "targets: {a: {secrets: [{path: ~/.netrc, cmd: a}]}}", "field cmd not found"},
+		{"a file both synced and secret", "targets: {a: {sync: [~/.netrc], secrets: [{path: ~/.netrc, command: pass show x}]}}", "both in sync and in secrets"},
 		{"via nowhere", "targets: {a: {via: b}}", "no such target"},
 		{"via a chain", "targets: {a: {via: b}, b: {via: c}, c: }", "not a chain"},
-		{"via for a local VM", "targets: {a: {type: lima, via: b}, b: }", "ssh and d8 types"},
+		{"via for a local VM", "targets: {a: {type: lima, via: b}, b: }", "via does not work for the lima type"},
+		{"docker without a container", "targets: {a: {type: docker}}", "needs container"},
+		{"docker with a host", "targets: {a: {type: docker, container: c, host: h}}", "container and user"},
+		{"a port where there is no address", "targets: {a: {type: docker, container: c, port: 22}}", "port is for a host"},
+		{"a port that is not one", "targets: {a: {port: 70000}}", "not a port"},
+		{"k8s without a pod", "targets: {a: {type: k8s, namespace: n}}", "needs pod"},
+		{"a pod name that would break the command", "targets: {a: {type: k8s, pod: 'a; b'}}", "needs pod"},
+		{"a namespace that would break the command", "targets: {a: {type: k8s, pod: p, namespace: 'n; rm'}}", "not a name kubectl would take"},
 		{"broken YAML", "targets: {a: ", "yaml"},
 		{"a list where targets go", "targets: [a, b]", "yaml"},
 	}

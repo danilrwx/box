@@ -4,8 +4,8 @@
 
 # One command to the machine you work on.
 
-A VM on this computer, a server under the desk, a VM in a cluster: `box` takes you
-to your tmux session there, and what you copy on the machine lands on your own
+A VM on this computer, a server under the desk, a VM in a cluster, a container:
+`box` takes you to your session there, and what you copy on the machine lands on your own
 clipboard. In any terminal.
 
 [![ci](https://github.com/danilrwx/box/actions/workflows/ci.yml/badge.svg)](https://github.com/danilrwx/box/actions/workflows/ci.yml)
@@ -113,13 +113,16 @@ $ box ls
 
 | Key | What it does |
 |---|---|
-| `type` | what kind of machine: `ssh` (the default) for a host, `lima` for a Lima VM on this computer, `d8` for a VM in Deckhouse Virtualization |
-| `host`, `user` | where ssh goes; `host` defaults to the target's name |
+| `type` | what kind of machine: `ssh` (the default) for a host, `lima` for a Lima VM on this computer, `d8` for a VM in Deckhouse Virtualization, `docker` for a container, `k8s` for a pod |
+| `host`, `user`, `port` | where ssh goes; `host` defaults to the target's name |
 | `instance` | which Lima VM, by its name in `limactl list`; `default` when left out |
 | `vm`, `namespace` | the virtual machine for `d8` |
+| `container` | the Docker container; for `k8s`, the container in the pod when it has several |
+| `pod`, `namespace`, `context` | the pod for `k8s`, and the kubectl context when it is not the current one |
 | `via` | another target to go through: the jump, or the `d8` command, runs there instead of on this computer |
-| `sync` | files under your home that box keeps the same on the machine; `here: there` puts one at another path |
-| `secrets` | files that exist on the machine only while a session is open |
+| `sudo`, `sudo_password` | on a target used in `via`: run the `d8` command there as root; the command on your computer that prints the password |
+| `sync` | files under your home that box keeps the same on the machine: a path, or `from` and `to` for a different path there |
+| `secrets` | files that exist on the machine only while a session is open: the `path` there and the `command` here that prints it |
 | `ssh` | extra arguments for ssh |
 | `agent` | `true` forwards the SSH agent, `false` forbids it; unset leaves it to ssh |
 | `start`, `stop` | shell commands that bring the machine up and down; `start` runs before every connection, so it must be safe to repeat |
@@ -127,6 +130,46 @@ $ box ls
 | `tmux` | `false` for a plain login shell |
 
 A misspelt key is an error, not a setting that silently does nothing.
+
+### Containers
+
+box works with SSH machines, and a container can be one. It needs an SSH server
+in its image and your public key in `authorized_keys`; it does not need a
+published port or even a running server. `docker exec` or `kubectl exec` carries
+the connection, and the server is started for it alone:
+
+```yaml
+targets:
+  api:                     # a container on this computer
+    type: docker
+    container: api
+    user: dev
+    agent: true
+
+  api-on-build:            # the same on another machine: docker runs there
+    type: docker
+    container: api
+    via: build
+
+  web:                     # a pod
+    type: k8s
+    pod: web-0
+    namespace: team
+    container: app         # when the pod has several
+    context: staging       # when it is not the current one
+    via: master-0          # kubectl runs there; with "sudo: true" there, as root
+
+  published:               # a container that publishes its SSH port is a host
+    host: localhost
+    port: 2222
+```
+
+Because it is plain SSH, nothing is missing: the agent, tmux, `sync`, `secrets`,
+one kept connection. A container without an SSH server is not supported, and
+ssh says so when it cannot find one. `box` starts a stopped Docker container
+before entering it and does not create one. A container's host key is not
+checked: it changes whenever the container is made again, and the way to it,
+the Docker socket or the cluster's API, already says whose it is.
 
 ### What is made here and needed there
 
@@ -142,7 +185,8 @@ targets:
     agent: true
     sync:
       - ~/.ssh/id_ed25519-cert.pub
-      - ~/.ssh/work_hosts: ~/.ssh/config.d/work   # here: there
+      - from: ~/.ssh/work_hosts
+        to: ~/.ssh/config.d/work
 ```
 
 They are copied to the same path under the home on the machine, or to the one
@@ -160,8 +204,10 @@ that prints it, your password manager:
 targets:
   vm:
     secrets:
-      ~/.netrc: pass show work/netrc
-      ~/.config/gh/token: gopass show -o gh/token
+      - path: ~/.netrc
+        command: pass show work/netrc
+      - path: ~/.config/gh/token
+        command: gopass show -o gh/token
 ```
 
 When a session opens, box runs the commands on your computer (the store asks
@@ -193,7 +239,29 @@ targets:
 ```
 
 `box cluster` brings the VM up, and ssh reaches the cluster VM through it. The
-same key makes any target a jump host for another.
+same key makes any target a jump host for another. Nothing of yours is left on
+the machine in the middle: `sync`, `secrets` and the agent go to the target only.
+
+Where the cluster credentials belong to root, say so on the machine in the
+middle:
+
+```yaml
+targets:
+  master-0:
+    host: master-0.example.com
+    sudo: true                            # d8 runs under sudo here
+    sudo_password: pass show work/sudo    # optional; otherwise box asks
+
+  dev:
+    type: d8
+    vm: dev
+    namespace: team
+    via: master-0
+```
+
+The password is asked for once, only if sudo there wants one, and not at all
+while a connection to `dev` is already open. It travels inside the SSH
+connection to sudo's standard input and appears in no command line.
 
 ## The clipboard
 
@@ -222,7 +290,7 @@ Nothing is installed on the machine for this.
 | ✅ | sessions in tmux, named and default targets, hosts without configuration |
 | ✅ | the clipboard from the machine, in any terminal |
 | ✅ | one kept connection per machine |
-| ✅ | machine types: `ssh`, `lima`, `d8`; a target reached through another (`via`) |
+| ✅ | machine types: `ssh`, `lima`, `d8`, `docker`, `k8s`; a target reached through another (`via`) |
 | ✅ | files kept in step on the machine (`sync`): certificates, host lists |
 | ✅ | secrets from your password manager, on the machine for the session only |
 | ⏳ | screenshots: paste an image from your clipboard into an agent on the machine |

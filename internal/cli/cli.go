@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"text/tabwriter"
 	"time"
@@ -35,12 +36,12 @@ type App struct {
 	LookPath       func(string) (string, error)
 	GOOS           string
 
-	// Attach runs ssh with argv on the terminal and returns its exit code. Every
+	// Attach runs the command argv on the terminal and returns its exit code. Every
 	// clipboard request in its output goes to onCopy.
 	Attach func(argv []string, onCopy func(text []byte) bool) (int, error)
 	// Local runs a shell line on this computer.
 	Local func(line string) error
-	// Push runs ssh with argv and content on its standard input.
+	// Push runs the command argv with content on its standard input.
 	Push func(argv []string, content []byte) error
 	// ReadFile reads a file of this computer.
 	ReadFile func(path string) ([]byte, error)
@@ -48,8 +49,20 @@ type App struct {
 	SyncEvery time.Duration
 	// Secret runs a command of this computer for a secret's content.
 	Secret func(command string) ([]byte, error)
-	// Hold keeps content on the machine with ssh argv until release is called.
+	// Hold keeps content on the machine with the command argv until release is called.
 	Hold func(argv []string, content []byte) (release func(), err error)
+	// Probe runs the command argv for its exit code.
+	Probe func(argv []string) error
+	// Password asks for a line in the terminal without showing it.
+	Password func(prompt string) ([]byte, error)
+	// Setenv changes the environment that ssh will inherit.
+	Setenv func(key, value string) error
+	// Proxy runs a command with the password as the first line of its input.
+	Proxy func(argv []string, password string) (int, error)
+	// Exe is the path of this program.
+	Exe string
+	// Mkdir makes a private directory of this computer, parents included.
+	Mkdir func(path string) error
 
 	// code is what the session on the machine exited with.
 	code int
@@ -57,7 +70,20 @@ type App struct {
 
 // Main runs box for the real world and returns the exit code.
 func Main() int {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = "box"
+	}
+
 	app := &App{
+		Exe:      exe,
+		Mkdir:    func(path string) error { return os.MkdirAll(path, 0o700) },
+		Probe:    probe,
+		Password: password,
+		Setenv:   os.Setenv,
+		Proxy: func(argv []string, password string) (int, error) {
+			return proxy(argv, password, os.Stdin, os.Stdout, os.Stderr)
+		},
 		Stdout:   os.Stdout,
 		Stderr:   os.Stderr,
 		Getenv:   os.Getenv,
@@ -71,7 +97,7 @@ func Main() int {
 		SyncEvery: 3 * time.Second,
 		Secret:    secret,
 		Hold: func(argv []string, content []byte) (func(), error) {
-			return hold(exec.Command("ssh", argv...), content, secretIdle/3)
+			return hold(exec.Command(argv[0], argv[1:]...), content, secretIdle/3)
 		},
 	}
 
@@ -149,6 +175,17 @@ func (a *App) command() *ucli.Command {
 			},
 			target("up", "bring the machine up"),
 			target("down", "stop it"),
+			{
+				// What ssh runs for a target behind sudo; not for people.
+				Name:            "_proxy",
+				Hidden:          true,
+				SkipFlagParsing: true,
+				Action: func(_ context.Context, cmd *ucli.Command) (err error) {
+					a.code, err = a.Proxy(cmd.Args().Slice(), a.Getenv(config.SudoPasswordEnv))
+
+					return err
+				},
+			},
 			{
 				Name:  "version",
 				Usage: "the version of box",
@@ -293,10 +330,26 @@ func (a *App) session(args []string) error {
 		}
 	}
 
+	// The shared connection's socket lives in ~/.ssh; ssh does not make it.
+	if machine.Multiplex {
+		if err := a.Mkdir(filepath.Join(a.Getenv("HOME"), ".ssh")); err != nil {
+			return err
+		}
+	}
+
 	if machine.Start != "" {
 		if err := a.Local(machine.Start); err != nil {
 			return fmt.Errorf("bringing %q up: %w", name, err)
 		}
+	}
+
+	if machine.Sudo != nil {
+		forget, err := a.sudo(machine)
+		if err != nil {
+			return err
+		}
+
+		defer forget()
 	}
 
 	if len(machine.Sync) > 0 {
@@ -363,7 +416,7 @@ func (a *App) copier() func([]byte) bool {
 func attach(argv []string, onCopy func([]byte) bool) (int, error) {
 	var filter *osc.Filter
 
-	code, err := term.Run(exec.Command("ssh", argv...), os.Stdin, os.Stdout, func(w io.Writer) io.Writer {
+	code, err := term.Run(exec.Command(argv[0], argv[1:]...), os.Stdin, os.Stdout, func(w io.Writer) io.Writer {
 		filter = osc.NewFilter(w, onCopy)
 
 		return filter
@@ -377,7 +430,7 @@ func attach(argv []string, onCopy func([]byte) bool) (int, error) {
 }
 
 func push(argv []string, content []byte) error {
-	cmd := exec.Command("ssh", argv...)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdin = bytes.NewReader(content)
 
 	if out, err := cmd.CombinedOutput(); err != nil {

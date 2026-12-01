@@ -21,7 +21,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -56,6 +58,12 @@ type world struct {
 	pushed []string          // "path on the machine = content", in order
 	during func()            // runs while the session is open
 	events []string          // secrets held and released, and the session, in order
+
+	probes  []string          // what was asked of ssh for its exit code
+	answers map[string]bool   // which of those succeed, by a word in the question
+	asked   []string          // prompts shown for a password
+	env     map[string]string // what ssh would inherit
+	made    []string          // directories made on this computer
 }
 
 func newWorld(t *testing.T, configuration string) *world {
@@ -70,8 +78,36 @@ func newWorld(t *testing.T, configuration string) *world {
 		}
 	}
 
-	w := &world{}
+	w := &world{answers: map[string]bool{}, env: map[string]string{}}
 	w.app = &cli.App{
+		Exe: "/opt/box",
+		Mkdir: func(path string) error {
+			w.made = append(w.made, path)
+
+			return nil
+		},
+		Probe: func(argv []string) error {
+			question := strings.Join(argv, " ")
+			w.probes = append(w.probes, question)
+
+			for word, yes := range w.answers {
+				if yes && strings.Contains(question, word) {
+					return nil
+				}
+			}
+
+			return errors.New("no")
+		},
+		Password: func(prompt string) ([]byte, error) {
+			w.asked = append(w.asked, prompt)
+
+			return []byte("typed"), nil
+		},
+		Setenv: func(key, value string) error {
+			w.env[key] = value
+
+			return nil
+		},
 		Stdout:   &w.out,
 		Stderr:   &w.err,
 		Getenv:   func(key string) string { return env[key] },
@@ -80,7 +116,7 @@ func newWorld(t *testing.T, configuration string) *world {
 		Attach: func(argv []string, onCopy func([]byte) bool) (int, error) {
 			w.ssh = append(w.ssh, argv)
 			w.copy = onCopy
-			w.events = append(w.events, "session")
+			w.events = append(w.events, "session with password "+strconv.Quote(w.env["BOX_SUDO_PASSWORD"]))
 
 			if w.during != nil {
 				w.during()
@@ -110,8 +146,11 @@ func newWorld(t *testing.T, configuration string) *world {
 		},
 		SyncEvery: time.Millisecond,
 		Secret: func(command string) ([]byte, error) {
-			if command == "fail" {
+			switch command {
+			case "fail":
 				return nil, errors.New("the store is locked")
+			case "two lines":
+				return []byte("first\nsecond\n"), nil
 			}
 
 			return []byte("<" + command + ">"), nil
@@ -137,7 +176,7 @@ func newWorld(t *testing.T, configuration string) *world {
 }
 
 func TestSession(t *testing.T) {
-	control := []string{"-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-%C", "-o", "ControlPersist=10m"}
+	control := []string{"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-%C", "-o", "ControlPersist=10m"}
 	with := func(rest ...string) []string { return append(append([]string{}, control...), rest...) }
 
 	tests := []struct {
@@ -148,7 +187,7 @@ func TestSession(t *testing.T) {
 	}{
 		{
 			"bare box is the default target, brought up first", nil,
-			[]string{"-F", "/home/d/.lima/default/ssh.config", "-t", "lima-default", "exec tmux new-session -A -s 'work'"},
+			[]string{"ssh", "-F", "/home/d/.lima/default/ssh.config", "-t", "lima-default", "exec tmux new-session -A -s 'work'"},
 			[]string{"limactl list --format '{{.Status}}' default | grep -qx Running || limactl start default"},
 		},
 		{
@@ -339,7 +378,7 @@ func TestCompletionOffersTheTargets(t *testing.T) {
 // What is made on this computer and needed on the machine: sent when the
 // session opens, and again when it changes while the session is open.
 func TestSyncKeepsTheFilesInStep(t *testing.T) {
-	w := newWorld(t, "targets: {server: {sync: [{~/.ssh/hosts: ~/.ssh/config.d/hosts}, ~/.ssh/id-cert.pub, ~/.ssh/later]}}")
+	w := newWorld(t, "targets: {server: {sync: [{from: ~/.ssh/hosts, to: ~/.ssh/config.d/hosts}, ~/.ssh/id-cert.pub, ~/.ssh/later]}}")
 	w.files = map[string]string{"/home/d/.ssh/hosts": "one", "/home/d/.ssh/id-cert.pub": "cert 1"}
 
 	pushed := func() []string {
@@ -392,18 +431,25 @@ func TestSyncKeepsTheFilesInStep(t *testing.T) {
 // and let go after it. One that cannot be had is said so, and the session
 // still opens.
 func TestSecretsAreHeldForTheSession(t *testing.T) {
-	w := newWorld(t, "targets:\n  server:\n    secrets:\n      ~/.netrc: pass show netrc\n      ~/.config/gh/token: fail\n      ~/.aws/key: gopass show aws")
+	w := newWorld(t, `
+targets:
+  server:
+    secrets:
+      - {path: ~/.netrc, command: pass show netrc}
+      - {path: ~/.config/gh/token, command: fail}
+      - {path: ~/.aws/key, command: gopass show aws}
+`)
 
 	if code := w.app.Run([]string{"server"}); code != 0 {
 		t.Fatal(w.err.String())
 	}
 
 	want := []string{
-		`hold "$HOME"/'.aws/key' = <gopass show aws>`,
 		`hold "$HOME"/'.netrc' = <pass show netrc>`,
-		"session",
-		`release "$HOME"/'.netrc'`,
+		`hold "$HOME"/'.aws/key' = <gopass show aws>`,
+		`session with password ""`,
 		`release "$HOME"/'.aws/key'`,
+		`release "$HOME"/'.netrc'`,
 	}
 	if !reflect.DeepEqual(w.events, want) {
 		t.Errorf("events\n got %q\nwant %q", w.events, want)
@@ -411,5 +457,239 @@ func TestSecretsAreHeldForTheSession(t *testing.T) {
 
 	if got := w.err.String(); got != "box: secret ~/.config/gh/token: the store is locked\n" {
 		t.Errorf("stderr %q", got)
+	}
+}
+
+const behindSudo = `
+targets:
+  master-0:
+    host: master.example.com
+    sudo: true
+  dev:
+    type: d8
+    vm: dev-vm
+    namespace: team
+    via: master-0
+`
+
+// The password is asked for only when it will be used, handed to ssh through
+// the environment, and forgotten after the session.
+func TestSudoPassword(t *testing.T) {
+	tests := []struct {
+		name     string
+		config   string
+		answers  map[string]bool
+		asked    int
+		password string
+	}{
+		{"sudo wants a password: ask in the terminal", behindSudo, nil, 1, "typed"},
+		{"the connection is already open: nothing to ask", behindSudo, map[string]bool{"-O check": true}, 0, ""},
+		{"sudo asks nothing there", behindSudo, map[string]bool{"sudo -n true": true}, 0, ""},
+		{
+			"the password comes from a store: its first line",
+			strings.Replace(behindSudo, "sudo: true", "sudo: true\n    sudo_password: two lines", 1),
+			nil, 0, "first",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, tt.config)
+			for word, yes := range tt.answers {
+				w.answers[word] = yes
+			}
+
+			if code := w.app.Run([]string{"dev"}); code != 0 {
+				t.Fatal(w.err.String())
+			}
+
+			if len(w.asked) != tt.asked {
+				t.Errorf("asked %q", w.asked)
+			}
+
+			if want := []string{"session with password " + strconv.Quote(tt.password)}; !reflect.DeepEqual(w.events, want) {
+				t.Errorf("events %q, want %q", w.events, want)
+			}
+
+			if w.env["BOX_SUDO_PASSWORD"] != "" || w.env["BOX_EXE"] != "/opt/box" {
+				t.Errorf("after the session the environment is %q", w.env)
+			}
+		})
+	}
+}
+
+func TestSudoPasswordIsAskedByName(t *testing.T) {
+	w := newWorld(t, behindSudo)
+
+	if code := w.app.Run([]string{"dev"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	if want := []string{"sudo password on master-0: "}; !reflect.DeepEqual(w.asked, want) {
+		t.Errorf("asked %q", w.asked)
+	}
+
+	// The machine in the middle is asked without our agent.
+	if len(w.probes) != 2 || !strings.HasSuffix(w.probes[1], "-a master.example.com sudo -n true") {
+		t.Errorf("probes %q", w.probes)
+	}
+}
+
+const containers = `
+targets:
+  build:
+    host: build.example.com
+
+  master-0:
+    host: master.example.com
+    sudo: true
+
+  api:
+    type: docker
+    container: api
+    user: dev
+    agent: true
+    dir: /src
+
+  remote:
+    type: docker
+    container: api
+    via: build
+
+  web:
+    type: k8s
+    pod: web-0
+    namespace: team
+    container: app
+    context: staging
+    via: master-0
+
+  published:
+    host: localhost
+    port: 2222
+`
+
+// A container is an SSH machine like any other: only the way to its SSH server
+// differs, and that is one option for ssh.
+func TestContainers(t *testing.T) {
+	control := []string{"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-%C", "-o", "ControlPersist=10m"}
+	unpinned := []string{"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR"}
+	with := func(parts ...[]string) []string { return slices.Concat(parts...) }
+
+	tests := []struct {
+		name   string
+		target string
+		argv   []string
+		local  []string
+	}{
+		{
+			"a local container: docker exec carries the connection",
+			"api",
+			with(control, []string{"-o", "ProxyCommand=docker exec -i api /usr/sbin/sshd -i"}, unpinned,
+				[]string{"-A", "-t", "dev@api.docker", "exec tmux new-session -A -s 'work' -c '/src'"}),
+			[]string{"docker start api >/dev/null"},
+		},
+		{
+			"a container on another machine: docker runs there",
+			"remote",
+			with(control, []string{
+				"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-%%C' '-o' 'ControlPersist=10m' ` +
+					`'-a' 'build.example.com' 'docker exec -i api /usr/sbin/sshd -i'`,
+			}, unpinned, []string{"-t", "api.docker", "exec tmux new-session -A -s 'work'"}),
+			[]string{"'ssh' '-a' 'build.example.com' 'docker start api >/dev/null'"},
+		},
+		{
+			"a container that publishes a port is a host",
+			"published",
+			with(control, []string{"-p", "2222", "-t", "localhost", "exec tmux new-session -A -s 'work'"}),
+			nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, containers)
+
+			if code := w.app.Run([]string{tt.target}); code != 0 {
+				t.Fatal(w.err.String())
+			}
+
+			if len(w.ssh) != 1 || !reflect.DeepEqual(w.ssh[0], tt.argv) {
+				t.Errorf("command\n got %q\nwant %q", w.ssh, tt.argv)
+			}
+
+			if !reflect.DeepEqual(w.local, tt.local) {
+				t.Errorf("local %q, want %q", w.local, tt.local)
+			}
+		})
+	}
+}
+
+// A pod behind a master where kubectl is root's: the same password path as for
+// a cluster VM.
+func TestPodBehindSudo(t *testing.T) {
+	w := newWorld(t, containers)
+
+	if code := w.app.Run([]string{"web"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	proxy := w.ssh[0][8]
+	for _, want := range []string{
+		`ProxyCommand="${BOX_EXE:-box}" _proxy 'ssh' `,
+		`'-a' 'master.example.com' `,
+		`sudo -n kubectl --context staging -n team exec -i web-0 -c app -- /usr/sbin/sshd -i"`,
+	} {
+		if !strings.Contains(proxy, want) {
+			t.Errorf("the ProxyCommand has no %s:\n%s", want, proxy)
+		}
+	}
+
+	if got := w.ssh[0][len(w.ssh[0])-2]; got != "web-0.team.k8s" {
+		t.Errorf("the destination is %q", got)
+	}
+
+	if want := []string{"sudo password on master-0: "}; !reflect.DeepEqual(w.asked, want) {
+		t.Errorf("asked %q", w.asked)
+	}
+}
+
+func TestContainerList(t *testing.T) {
+	w := newWorld(t, containers)
+
+	if code := w.app.Run([]string{"ls"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	for _, want := range []string{
+		"api        docker  container api",
+		"remote     docker  container api, through build",
+		"web        k8s     pod web-0 in namespace team, through master-0",
+		"published  ssh     host localhost port 2222",
+	} {
+		if !strings.Contains(w.out.String(), want) {
+			t.Errorf("ls has no %q:\n%s", want, w.out.String())
+		}
+	}
+}
+
+// ssh puts the shared connection's socket in ~/.ssh and does not make the
+// directory: on a new computer box has to.
+func TestTheSocketDirectoryIsMade(t *testing.T) {
+	w := newWorld(t, targets)
+
+	if code := w.app.Run([]string{"server"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	if want := []string{"/home/d/.ssh"}; !reflect.DeepEqual(w.made, want) {
+		t.Errorf("made %q", w.made)
+	}
+
+	// Lima keeps its own connection elsewhere.
+	w = newWorld(t, targets)
+
+	if code := w.app.Run([]string{"vm"}); code != 0 || len(w.made) != 0 {
+		t.Errorf("exit %d, made %q", code, w.made)
 	}
 }

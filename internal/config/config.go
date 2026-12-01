@@ -16,6 +16,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -45,14 +46,19 @@ type File struct {
 // Target describes one machine. Its type fills in what that kind of machine
 // always needs; every field below overrides it.
 type Target struct {
-	// Type is the kind of machine: "ssh" (the default) for a host, "lima" for a
-	// Lima VM on this computer, "d8" for a VM in Deckhouse Virtualization.
+	// Type is the kind of machine, which is to say how its SSH server is
+	// reached: "ssh" (the default) for a host with an address, "lima" for a Lima
+	// VM on this computer, "d8" for a VM in Deckhouse Virtualization, "docker"
+	// for a container and "k8s" for a pod. box works with SSH machines only: a
+	// container or a pod must have an SSH server in its image.
 	Type string `yaml:"type"`
 
 	// Host is what ssh is given. For the ssh type it defaults to the target's
 	// name, so a host from ~/.ssh/config needs no fields at all.
 	Host string `yaml:"host"`
 	User string `yaml:"user"`
+	// Port is the SSH port when it is not 22: a container that publishes one.
+	Port int `yaml:"port"`
 
 	// Instance is the Lima instance; "default" when empty.
 	Instance string `yaml:"instance"`
@@ -61,21 +67,35 @@ type Target struct {
 	VM        string `yaml:"vm"`
 	Namespace string `yaml:"namespace"`
 
+	// Container is the Docker container, or the container in the pod when it has
+	// several. Pod and Context name the pod and the kubectl context.
+	Container string `yaml:"container"`
+	Pod       string `yaml:"pod"`
+	Context   string `yaml:"context"`
+
 	// Via names another target to go through: what reaches this machine (a jump,
 	// or the d8 command) runs there, not on this computer.
 	Via string `yaml:"via"`
 
+	// Sudo says that what box runs on this machine for another target (the d8
+	// command of a target that names this one in via) needs root: the cluster
+	// credentials are root's. SudoPassword is a command on this computer that
+	// prints the password; without it box asks in the terminal, and only when
+	// sudo there wants one.
+	Sudo         bool   `yaml:"sudo"`
+	SudoPassword string `yaml:"sudo_password"`
+
 	// Sync are files under this computer's home that box keeps the same on the
 	// machine: when a session opens and whenever one changes while it is open.
 	// For what is made here and needed there: a signed SSH certificate, a list
-	// of hosts. An entry is a path, the same on both sides, or "here: there".
+	// of hosts. An entry is a path, the same on both sides, or "from" and "to".
 	Sync []SyncEntry `yaml:"sync"`
 
 	// Secrets are files that exist on the machine only while a session is open:
 	// the path under the home there, and the command on this computer that
 	// prints the content (a password manager). They are kept in memory on the
 	// machine and are gone when the session ends or the connection is lost.
-	Secrets map[string]string `yaml:"secrets"`
+	Secrets []SecretEntry `yaml:"secrets"`
 
 	// SSH are extra arguments for ssh, before the host.
 	SSH []string `yaml:"ssh"`
@@ -90,7 +110,7 @@ type Target struct {
 	Stop  string `yaml:"stop"`
 
 	// Session is the tmux session a bare "box TARGET" attaches to; "work" when
-	// empty. Dir is where a new session starts. "tmux: false" gives a login shell.
+	// empty. Dir is where a session starts. "tmux: false" gives a login shell.
 	Session string `yaml:"session"`
 	Dir     string `yaml:"dir"`
 	Tmux    *bool  `yaml:"tmux"`
@@ -194,21 +214,61 @@ func (f *File) check() error {
 	return nil
 }
 
-// SyncEntry is one line of sync: a path, or a path here and another one there.
+// SyncEntry is one file of sync: where it is here and where it goes there.
 type SyncEntry struct {
-	Here, There string
+	From string `yaml:"from"`
+	To   string `yaml:"to"`
 }
 
-// UnmarshalYAML reads "~/file" or "~/here: ~/there".
+// UnmarshalYAML reads a plain path, the same on both sides, or the fields.
 func (e *SyncEntry) UnmarshalYAML(node *yaml.Node) error {
-	switch {
-	case node.Kind == yaml.ScalarNode:
-		e.Here, e.There = node.Value, node.Value
-	case node.Kind == yaml.MappingNode && len(node.Content) == 2 &&
-		node.Content[0].Kind == yaml.ScalarNode && node.Content[1].Kind == yaml.ScalarNode:
-		e.Here, e.There = node.Content[0].Value, node.Content[1].Value
-	default:
-		return fmt.Errorf(`line %d: a sync entry is a path, or "here: there"`, node.Line)
+	if node.Kind == yaml.ScalarNode {
+		e.From, e.To = node.Value, node.Value
+
+		return nil
+	}
+
+	// A type of its own, without this method, or decoding would call us again.
+	type fields SyncEntry
+
+	var entry fields
+
+	if err := decodeKnown(node, &entry); err != nil {
+		return err
+	}
+
+	if entry.From == "" {
+		return fmt.Errorf(`line %d: a sync entry is a path, or "from" with an optional "to"`, node.Line)
+	}
+
+	if entry.To == "" {
+		entry.To = entry.From
+	}
+
+	*e = SyncEntry(entry)
+
+	return nil
+}
+
+// SecretEntry is one secret: the file on the machine and the command here.
+type SecretEntry struct {
+	Path    string `yaml:"path"`
+	Command string `yaml:"command"`
+}
+
+// decodeKnown decodes a mapping and refuses keys the struct does not have: a
+// custom UnmarshalYAML loses the decoder's own strictness.
+func decodeKnown(node *yaml.Node, out any) error {
+	text, err := yaml.Marshal(node)
+	if err != nil {
+		return err
+	}
+
+	decoder := yaml.NewDecoder(bytes.NewReader(text))
+	decoder.KnownFields(true)
+
+	if err := decoder.Decode(out); err != nil {
+		return fmt.Errorf("line %d: %w", node.Line, err)
 	}
 
 	return nil

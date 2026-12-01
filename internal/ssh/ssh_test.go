@@ -38,7 +38,7 @@ func TestAttach(t *testing.T) {
 			config.Machine{Destination: "server", Multiplex: true, SSHArgs: []string{"-A"}, Dir: "~/w"},
 			"work",
 			[]string{
-				"-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-%C", "-o", "ControlPersist=10m",
+				"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-%C", "-o", "ControlPersist=10m",
 				"-A", "-t", "server", `exec tmux new-session -A -s 'work' -c "$HOME"/'w'`,
 			},
 		},
@@ -46,13 +46,13 @@ func TestAttach(t *testing.T) {
 			"Lima keeps its own connection; its config is found from the home",
 			config.Machine{Destination: "lima-default", SSHArgs: []string{"-F", "~/.lima/default/ssh.config"}},
 			"api",
-			[]string{"-F", "/home/d/.lima/default/ssh.config", "-t", "lima-default", "exec tmux new-session -A -s 'api'"},
+			[]string{"ssh", "-F", "/home/d/.lima/default/ssh.config", "-t", "lima-default", "exec tmux new-session -A -s 'api'"},
 		},
 		{
 			"no session is a login shell",
 			config.Machine{Destination: "cloud@dev.team"},
 			"",
-			[]string{"-t", "cloud@dev.team"},
+			[]string{"ssh", "-t", "cloud@dev.team"},
 		},
 	}
 
@@ -100,12 +100,12 @@ func TestWriteReplacesTheFile(t *testing.T) {
 	home := t.TempDir()
 	argv := ssh.Write(config.Machine{Destination: "server"}, "/home/d", ".ssh/my hosts/flint_config")
 
-	if argv[0] != "server" || len(argv) != 2 {
+	if !reflect.DeepEqual(argv[:2], []string{"ssh", "server"}) || len(argv) != 3 {
 		t.Fatalf("argv = %q", argv)
 	}
 
 	for _, content := range []string{"first\n", "second, shorter"} {
-		cmd := exec.Command("sh", "-c", argv[1])
+		cmd := exec.Command("sh", "-c", argv[2])
 		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
 		cmd.Stdin = strings.NewReader(content)
 
@@ -128,5 +128,14 @@ func TestWriteReplacesTheFile(t *testing.T) {
 		if info, _ := os.Stat(filepath.Join(dir, "flint_config")); info.Mode().Perm() != 0o600 {
 			t.Errorf("the file has mode %v", info.Mode().Perm())
 		}
+	}
+}
+
+func TestShellInADirectory(t *testing.T) {
+	got := ssh.Attach(config.Machine{Destination: "server", Dir: "~/w"}, "/home/d", "")
+
+	want := []string{"ssh", "-t", "server", `cd "$HOME"/'w' && exec "${SHELL:-sh}" -l`}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Attach = %q", got)
 	}
 }
