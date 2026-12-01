@@ -29,7 +29,7 @@ import (
 
 // Reserved are the words box takes for itself; a target cannot have one as its
 // name.
-var Reserved = []string{"ls", "up", "down", "version", "help"}
+var Reserved = []string{"ls", "list", "up", "down", "version", "help"}
 
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
