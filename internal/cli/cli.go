@@ -20,6 +20,7 @@ import (
 	"github.com/danilrwx/box/internal/clipboard"
 	"github.com/danilrwx/box/internal/config"
 	"github.com/danilrwx/box/internal/osc"
+	"github.com/danilrwx/box/internal/paste"
 	"github.com/danilrwx/box/internal/ssh"
 	"github.com/danilrwx/box/internal/term"
 	"github.com/danilrwx/box/internal/version"
@@ -51,6 +52,11 @@ type App struct {
 	Secret func(command string) ([]byte, error)
 	// Hold keeps content on the machine with the command argv until release is called.
 	Hold func(argv []string, content []byte) (release func(), err error)
+	// Paste runs the machine's end of the image channel with the command argv
+	// and answers it from images until release is called.
+	Paste func(argv []string, images paste.Clipboard) (release func(), err error)
+	// Images reads the image on this computer's clipboard; nil when it cannot.
+	Images paste.Clipboard
 	// Probe runs the command argv for its exit code.
 	Probe func(argv []string) error
 	// Password asks for a line in the terminal without showing it.
@@ -77,6 +83,7 @@ func Main() int {
 
 	app := &App{
 		Exe:      exe,
+		Paste:    pasteChannel,
 		Mkdir:    func(path string) error { return os.MkdirAll(path, 0o700) },
 		Probe:    probe,
 		Password: password,
@@ -99,6 +106,11 @@ func Main() int {
 		Hold: func(argv []string, content []byte) (func(), error) {
 			return hold(exec.Command(argv[0], argv[1:]...), content, secretIdle/3)
 		},
+	}
+
+	// A nil pointer in an interface is not nil: leave the field empty instead.
+	if images := clipboard.NewImages(runtime.GOOS, os.Getenv, exec.LookPath); images != nil {
+		app.Images = images
 	}
 
 	return app.Run(os.Args[1:])
@@ -389,6 +401,17 @@ func (a *App) session(args []string) error {
 
 		if err != nil {
 			fmt.Fprintf(a.Stderr, "box: secret ~/%s: %v\n", item.Path, err)
+		}
+	}
+
+	// Images from this clipboard, for as long as the session lasts. Not being
+	// able to is no reason not to open it.
+	if machine.Images && a.Images != nil {
+		argv := ssh.Paste(machine, a.Getenv("HOME"), paste.Server(secretIdle))
+		if release, err := a.Paste(argv, a.Images); err == nil {
+			defer release()
+		} else {
+			fmt.Fprintf(a.Stderr, "box: images from the clipboard: %v\n", err)
 		}
 	}
 

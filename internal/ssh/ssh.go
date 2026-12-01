@@ -142,6 +142,12 @@ func SudoFree(m config.Machine, home string) []string {
 	return append(append([]string{"ssh"}, Args(m, home)...), "-a", m.Destination, "sudo -n true")
 }
 
+// Paste is the command line for the machine's end of the image channel: it
+// runs script, which is paste.Server.
+func Paste(m config.Machine, home, script string) []string {
+	return command(m, home, false, "exec bash -c "+shell.Quote(script))
+}
+
 // TmuxCommand attaches to the session, creating it in dir first if it is not
 // there. It is a line for the remote shell.
 func TmuxCommand(session, dir string) string {

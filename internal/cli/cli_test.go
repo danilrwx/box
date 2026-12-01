@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/danilrwx/box/internal/cli"
+	"github.com/danilrwx/box/internal/paste"
 )
 
 const targets = `
@@ -88,6 +89,11 @@ func newWorld(t *testing.T, configuration string) *world {
 	w := &world{answers: map[string]bool{}, env: map[string]string{}}
 	w.app = &cli.App{
 		Exe: "/opt/box",
+		Paste: func(argv []string, _ paste.Clipboard) (func(), error) {
+			w.events = append(w.events, "images on "+argv[len(argv)-2])
+
+			return func() { w.events = append(w.events, "images off") }, nil
+		},
 		Mkdir: func(path string) error {
 			w.made = append(w.made, path)
 
@@ -735,5 +741,42 @@ targets:
 	// And the way through was really asked for its password.
 	if len(w.asked) != 1 {
 		t.Errorf("asked %q", w.asked)
+	}
+}
+
+type noImage struct{}
+
+func (noImage) Image() []byte { return nil }
+
+// The image channel is opened for the session and closed after it, on a
+// computer that has a clipboard to read; a target may decline it.
+func TestImagesForTheSession(t *testing.T) {
+	config := "targets: {server: , quiet: {images: false}}"
+
+	w := newWorld(t, config)
+	w.app.Images = noImage{}
+
+	if code := w.app.Run([]string{"server"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	want := []string{"images on server", `session with password ""`, "images off"}
+	if !reflect.DeepEqual(w.events, want) {
+		t.Errorf("events %q, want %q", w.events, want)
+	}
+
+	// Declined by the target.
+	w = newWorld(t, config)
+	w.app.Images = noImage{}
+
+	if code := w.app.Run([]string{"quiet"}); code != 0 || len(w.events) != 1 {
+		t.Errorf("exit %d, events %q", code, w.events)
+	}
+
+	// No clipboard on this computer: nothing is put on the machine.
+	w = newWorld(t, config)
+
+	if code := w.app.Run([]string{"server"}); code != 0 || len(w.events) != 1 {
+		t.Errorf("exit %d, events %q", code, w.events)
 	}
 }

@@ -1,0 +1,310 @@
+// Copyright 2026 Daniil Antoshin
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package paste_test
+
+import (
+	"bufio"
+	"bytes"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/danilrwx/box/internal/paste"
+)
+
+// A PNG in name only: what matters is that every byte arrives, the zero and the
+// line feeds included.
+var image = append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00"), bytes.Repeat([]byte("pixel\n\x00"), 40000)...)
+
+type clipboard struct {
+	mu    sync.Mutex
+	image []byte
+}
+
+func (c *clipboard) Image() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.image
+}
+
+func (c *clipboard) set(image []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.image = image
+}
+
+// machine is the far end, run right here: a home and a runtime directory of its
+// own, the server script, and box's side answering it.
+type machine struct {
+	t         *testing.T
+	home, run string
+	clipboard *clipboard
+	hangUp    func()
+	gone      chan struct{}
+}
+
+func start(t *testing.T, idle, beat time.Duration) *machine {
+	t.Helper()
+
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("the machine's end needs bash")
+	}
+
+	m := &machine{t: t, home: t.TempDir(), run: t.TempDir(), clipboard: &clipboard{}, gone: make(chan struct{})}
+
+	cmd := exec.Command("bash", "-c", paste.Server(idle))
+	cmd.Env = m.env()
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cmd.Stderr = os.Stderr
+
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	questions := bufio.NewReader(stdout)
+	if line, err := questions.ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("the machine said %q, %v", line, err)
+	}
+
+	go func() {
+		_ = paste.Serve(questions, stdin, m.clipboard, beat)
+		_ = cmd.Wait()
+
+		close(m.gone)
+	}()
+
+	m.hangUp = func() { _ = stdin.Close() }
+
+	t.Cleanup(func() {
+		m.hangUp()
+		<-m.gone
+	})
+
+	return m
+}
+
+func (m *machine) env() []string {
+	path := filepath.Join(m.home, paste.Bin) + ":" + filepath.Join(m.home, "real") + ":" + os.Getenv("PATH")
+
+	return []string{"HOME=" + m.home, "XDG_RUNTIME_DIR=" + m.run, "PATH=" + path}
+}
+
+// call is a program on the machine calling a clipboard tool, the way Claude Code
+// does.
+func (m *machine) call(stdin string, name string, args ...string) ([]byte, error) {
+	// The first one on the machine's PATH, which is ours.
+	cmd := exec.Command(filepath.Join(m.home, paste.Bin, name), args...)
+	cmd.Env = m.env()
+	cmd.Stdin = strings.NewReader(stdin)
+
+	return cmd.Output()
+}
+
+func TestAnImageReachesTheProgramThatAsks(t *testing.T) {
+	m := start(t, 30*time.Second, time.Hour)
+
+	// Nothing on the clipboard: the tools say so, as the real ones would.
+	if out, err := m.call("", "xclip", "-selection", "clipboard", "-o", "-t", "TARGETS"); err == nil {
+		t.Errorf("an empty clipboard offered %q", out)
+	}
+
+	m.clipboard.set(image)
+
+	for _, tool := range [][]string{
+		{"xclip", "-selection", "clipboard", "-o", "-t"},
+		{"wl-paste", "--type"},
+	} {
+		list := append(append([]string{}, tool[1:]...), "TARGETS")
+		if tool[0] == "wl-paste" {
+			list = []string{"--list-types"}
+		}
+
+		types, err := m.call("", tool[0], list...)
+		if err != nil || string(types) != "image/png\n" {
+			t.Fatalf("%s lists %q, %v", tool[0], types, err)
+		}
+
+		got, err := m.call("", tool[0], append(append([]string{}, tool[1:]...), "image/png")...)
+		if err != nil || !bytes.Equal(got, image) {
+			t.Fatalf("%s returned %d bytes of %d, %v", tool[0], len(got), len(image), err)
+		}
+	}
+}
+
+// The clipboard may hold a password. Whatever is asked, text does not leave.
+func TestTextIsNeverGiven(t *testing.T) {
+	m := start(t, 30*time.Second, time.Hour)
+	m.clipboard.set(image)
+
+	for _, args := range [][]string{
+		{"xclip", "-selection", "clipboard", "-o"},
+		{"xclip", "-selection", "clipboard", "-o", "-t", "text/plain"},
+		{"xclip", "-o", "-t", "UTF8_STRING"},
+		{"wl-paste"},
+		{"wl-paste", "--type", "text/plain"},
+		{"wl-paste", "--no-newline"},
+	} {
+		if out, err := m.call("", args[0], args[1:]...); err == nil || len(out) != 0 {
+			t.Errorf("%q gave %d bytes, %v", args, len(out), err)
+		}
+	}
+}
+
+// Several programs may ask at once; each gets a whole answer of its own.
+func TestQuestionsDoNotMix(t *testing.T) {
+	m := start(t, 30*time.Second, time.Hour)
+	m.clipboard.set(image)
+
+	var wg sync.WaitGroup
+
+	for range 6 {
+		wg.Go(func() {
+			if got, err := m.call("", "xclip", "-selection", "clipboard", "-o", "-t", "image/png"); err != nil || !bytes.Equal(got, image) {
+				t.Errorf("one of several got %d bytes of %d, %v", len(got), len(image), err)
+			}
+
+			if types, err := m.call("", "wl-paste", "--list-types"); err != nil || string(types) != "image/png\n" {
+				t.Errorf("one of several was listed %q, %v", types, err)
+			}
+		})
+	}
+
+	wg.Wait()
+}
+
+// When box goes, its end on the machine goes too, and the tools are what they
+// were: the real program if there is one.
+func TestTheChannelEndsWithTheSession(t *testing.T) {
+	m := start(t, 30*time.Second, time.Hour)
+	m.clipboard.set(image)
+
+	realDir := filepath.Join(m.home, "real")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	real := "#!/bin/sh\necho \"the real xclip: $*\"\n"
+	if err := os.WriteFile(filepath.Join(realDir, "xclip"), []byte(real), 0o755); err != nil { //nolint:gosec // a script must be executable
+		t.Fatal(err)
+	}
+
+	// While the session is open, text still goes to the real one.
+	if out, err := m.call("", "xclip", "-o"); err != nil || string(out) != "the real xclip: -o\n" {
+		t.Errorf("text went to %q, %v", out, err)
+	}
+
+	m.hangUp()
+
+	select {
+	case <-m.gone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the machine's end is still there after box hung up")
+	}
+
+	if left, _ := filepath.Glob(filepath.Join(m.run, "box", "*")); len(left) != 0 {
+		t.Errorf("left on the machine: %q", left)
+	}
+
+	out, err := m.call("", "xclip", "-selection", "clipboard", "-o", "-t", "image/png")
+	if err != nil || string(out) != "the real xclip: -selection clipboard -o -t image/png\n" {
+		t.Errorf("after the session the tool is %q, %v", out, err)
+	}
+}
+
+// A tool of the user's own under one of our names is not ours to replace.
+func TestTheUsersOwnToolIsLeftAlone(t *testing.T) {
+	home := t.TempDir()
+	own := filepath.Join(home, paste.Bin, "xclip")
+
+	if err := os.MkdirAll(filepath.Dir(own), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(own, []byte("#!/bin/sh\necho mine\n"), 0o755); err != nil { //nolint:gosec // a script must be executable
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", "-c", paste.Server(time.Second))
+	cmd.Env = []string{"HOME=" + home, "XDG_RUNTIME_DIR=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
+	cmd.Stdin = strings.NewReader("")
+
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+
+	if got, _ := os.ReadFile(own); string(got) != "#!/bin/sh\necho mine\n" {
+		t.Errorf("the user's xclip is now %q", got)
+	}
+
+	// The other name was free, and is ours; a second session replaces it.
+	other, err := os.ReadFile(filepath.Join(home, paste.Bin, "wl-paste"))
+	if err != nil || !strings.Contains(string(other), "Put here by box.") {
+		t.Errorf("wl-paste: %v", err)
+	}
+}
+
+// A link that died says nothing; the machine's end must not wait for ever.
+func TestTheChannelEndsWhenBoxIsSilent(t *testing.T) {
+	m := start(t, time.Second, time.Hour)
+
+	select {
+	case <-m.gone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a second of silence and the machine's end is still there")
+	}
+}
+
+func TestTheChannelStaysWhileBoxIsAlive(t *testing.T) {
+	m := start(t, time.Second, 100*time.Millisecond)
+	m.clipboard.set(image)
+
+	time.Sleep(2500 * time.Millisecond)
+
+	if got, err := m.call("", "xclip", "-o", "-t", "image/png"); err != nil || !bytes.Equal(got, image) {
+		t.Errorf("after two idle times: %d bytes, %v", len(got), err)
+	}
+}
+
+func TestServeAnswersOnlyWhatItKnows(t *testing.T) {
+	var out bytes.Buffer
+
+	questions := strings.NewReader("types\nget image/png\nget text/plain\nget image/jpeg\nrm -rf /\n")
+	if err := paste.Serve(questions, &out, &clipboard{image: []byte("PNG")}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+
+	if want := "10\nimage/png\n3\nPNG0\n0\n0\n"; out.String() != want {
+		t.Errorf("answers %q, want %q", out.String(), want)
+	}
+
+	_ = io.Discard
+}
