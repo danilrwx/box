@@ -17,10 +17,10 @@ package config
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/danilrwx/box/internal/shell"
@@ -37,6 +37,12 @@ type Machine struct {
 	Destination string
 	SSHArgs     []string
 
+	// Reach is the command that gets a byte stream to the machine's SSH server
+	// when it has no address of its own: "d8 v port-forward ...", "docker exec
+	// -i NAME sshd -i". It is this machine's ProxyCommand, here or, with via, on
+	// another machine. A host that ssh can address has none.
+	Reach string
+
 	// Multiplex says box keeps one shared connection to the machine itself.
 	// Lima already does, in its own ssh configuration.
 	Multiplex bool
@@ -48,11 +54,31 @@ type Machine struct {
 	Session string
 	Dir     string
 
+	// Sudo is set when reaching this machine runs a command under sudo on
+	// another one: that machine, and how to learn the password there.
+	Sudo *Sudo
+
 	// Sync are the files to keep in step.
 	Sync []SyncFile
-	// Secrets are in the order of their paths.
+	// Secrets are held in the order they are written.
 	Secrets []Secret
 }
+
+// Sudo is where a password may be needed on the way to a machine.
+type Sudo struct {
+	// On is the machine in the middle.
+	On Machine
+	// PasswordCommand prints the password on this computer; empty to ask.
+	PasswordCommand string
+}
+
+// SudoPasswordEnv carries the password from box to the ProxyCommand that ssh
+// runs, which is box again (ExeEnv says where it is): one line on the way to
+// sudo's standard input.
+const (
+	SudoPasswordEnv = "BOX_SUDO_PASSWORD"
+	ExeEnv          = "BOX_EXE"
+)
 
 // SyncFile is a file under the home here and where it goes under the home
 // there.
@@ -104,6 +130,16 @@ const (
 	reachD8   = "d8 v port-forward --stdio=true %h %p"
 )
 
+// underSudo runs a command as root on the machine in the middle, over a pipe
+// that is about to carry an SSH connection. The first line of input is the
+// password, always sent and used only if sudo asks: it is given to "sudo -v",
+// which remembers it for this shell, and the command then starts with the pipe
+// untouched. A password sudo refuses ends the whole thing at once.
+// %%: this text goes through a ProxyCommand, where ssh reads single percent
+// signs itself.
+const underSudo = `exec sh -c "IFS= read -r p; if ! sudo -n true 2>/dev/null; then ` +
+	`printf \"%%%%s\\n\" \"\$p\" | sudo -S -p \"\" -v || exit 1; fi; sudo -n %[1]s"`
+
 // via moves the reaching to another target. This computer then needs nothing
 // but ssh: the d8 binary and the cluster credentials stay on that machine.
 func (f *File) via(m *Machine, target Target) error {
@@ -121,15 +157,20 @@ func (f *File) via(m *Machine, target Target) error {
 		return fmt.Errorf("via %q: %w", target.Via, err)
 	}
 
+	// A jump needs no rights on the machine in the middle; a command there may.
+	sudo := through.Sudo && m.Reach != ""
+
 	var remote string
 
-	switch m.Type {
-	case "ssh":
+	switch {
+	case m.Type == "lima":
+		return errors.New("via does not work for the lima type")
+	case m.Reach == "":
 		remote = reachHost
-	case "d8":
-		remote = shell.Quote(reachD8)
+	case sudo:
+		remote = shell.Quote(fmt.Sprintf(underSudo, m.Reach))
 	default:
-		return fmt.Errorf("via is for the ssh and d8 types, not %q", m.Type)
+		remote = shell.Quote(m.Reach)
 	}
 
 	words := []string{"ssh"}
@@ -139,10 +180,19 @@ func (f *File) via(m *Machine, target Target) error {
 		words = append(words, "-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/box-%%C", "-o", "ControlPersist=10m")
 	}
 
+	// The machine in the middle only passes us on: it never gets our agent,
+	// whatever its own settings say.
 	words = append(words, hop.SSHArgs...)
-	words = append(words, hop.Destination)
+	words = append(words, "-a", hop.Destination)
 
 	proxy := "ProxyCommand=" + shell.Join(words) + " " + remote
+
+	if sudo {
+		// The password goes first down the same pipe as the connection itself;
+		// "box _proxy" sends it and then steps aside.
+		proxy = `ProxyCommand="${` + ExeEnv + `:-box}" _proxy ` + shell.Join(words) + " " + remote
+		m.Sudo = &Sudo{On: hop, PasswordCommand: through.SudoPassword}
+	}
 
 	// The type's own way in is replaced; what the target added stays.
 	args := []string{"-o", proxy}
@@ -160,6 +210,20 @@ func (f *File) via(m *Machine, target Target) error {
 	m.SSHArgs = args
 
 	m.Label += ", through " + target.Via
+
+	// A container's docker is on that machine too. Under sudo it is left alone:
+	// starting it is not worth a second password.
+	if m.Type == "docker" {
+		for _, line := range []*string{&m.Start, &m.Stop} {
+			switch {
+			case !strings.HasPrefix(*line, "docker "):
+			case sudo:
+				*line = ""
+			default:
+				*line = shell.Join(append(append(append([]string{"ssh"}, hop.SSHArgs...), "-a", hop.Destination), *line))
+			}
+		}
+	}
 
 	// The machine in the middle comes up first.
 	if hop.Start != "" {
@@ -190,8 +254,16 @@ func (t Target) machine(name string) (Machine, error) {
 		err = t.lima(&machine)
 	case "d8":
 		err = t.d8(&machine)
+	case "docker":
+		err = t.docker(&machine)
+	case "k8s":
+		err = t.k8s(&machine)
 	default:
-		err = fmt.Errorf(`type %q: use "ssh", "lima" or "d8"`, kind)
+		err = fmt.Errorf(`type %q: use "ssh", "lima", "d8", "docker" or "k8s"`, kind)
+	}
+
+	if err == nil && kind != "ssh" && t.Port != 0 {
+		err = errors.New("port is for a host with an address; this type is reached another way")
 	}
 
 	if err != nil {
@@ -203,8 +275,8 @@ func (t Target) machine(name string) (Machine, error) {
 
 // ssh: any host ssh can reach, by its own configuration.
 func (t Target) ssh(m *Machine) error {
-	if t.Instance != "" || t.VM != "" || t.Namespace != "" {
-		return fmt.Errorf("instance, vm and namespace belong to the lima and d8 types")
+	if t.Instance != "" || t.VM != "" || t.Namespace != "" || t.Container != "" || t.Pod != "" || t.Context != "" {
+		return errors.New("instance, vm, namespace, container and pod belong to other types")
 	}
 
 	m.Destination = t.Host
@@ -214,14 +286,23 @@ func (t Target) ssh(m *Machine) error {
 
 	m.Label = "host " + m.Destination
 
+	if t.Port != 0 {
+		if t.Port < 1 || t.Port > 65535 {
+			return fmt.Errorf("port %d is not a port", t.Port)
+		}
+
+		m.SSHArgs = append(m.SSHArgs, "-p", strconv.Itoa(t.Port))
+		m.Label += fmt.Sprintf(" port %d", t.Port)
+	}
+
 	return nil
 }
 
 // lima: a VM on this computer. Lima writes an ssh configuration per instance,
 // with its own shared connection.
 func (t Target) lima(m *Machine) error {
-	if t.Host != "" || t.User != "" || t.VM != "" || t.Namespace != "" {
-		return fmt.Errorf("the lima type takes instance only")
+	if t.Host != "" || t.User != "" || t.VM != "" || t.Namespace != "" || t.Container != "" || t.Pod != "" || t.Context != "" {
+		return errors.New("the lima type takes instance only")
 	}
 
 	instance := t.Instance
@@ -246,17 +327,92 @@ func (t Target) lima(m *Machine) error {
 // d8: a VM in Deckhouse Virtualization, reached through the Kubernetes API the
 // way "d8 v ssh" does it.
 func (t Target) d8(m *Machine) error {
-	if t.Host != "" || t.Instance != "" {
-		return fmt.Errorf("the d8 type takes vm, namespace and user")
+	if t.Host != "" || t.Instance != "" || t.Container != "" || t.Pod != "" || t.Context != "" {
+		return errors.New("the d8 type takes vm, namespace and user")
 	}
 
 	if !wordRE.MatchString(t.VM) || !wordRE.MatchString(t.Namespace) {
-		return fmt.Errorf("the d8 type needs vm and namespace")
+		return errors.New("the d8 type needs vm and namespace")
 	}
 
 	m.Destination = t.VM + "." + t.Namespace
 	m.Label = "VM " + t.VM + " in namespace " + t.Namespace
+	m.Reach = reachD8
 	m.SSHArgs = []string{"-o", "ProxyCommand=" + reachD8}
+
+	return nil
+}
+
+// sshd is the SSH server run for one connection, on a stream instead of a
+// port. The image has to have it installed; nothing has to be running.
+const sshd = "/usr/sbin/sshd -i"
+
+// A container's host key changes every time the container is made again, and
+// the way to it (the docker socket, the cluster's API) already says whose it
+// is. So it is not checked or remembered, as Lima does for its VMs.
+var unpinned = []string{
+	"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
+}
+
+// docker: a container with an SSH server in its image and your key in its
+// authorized_keys. docker exec carries the connection, so no port is published.
+func (t Target) docker(m *Machine) error {
+	if t.Host != "" || t.Instance != "" || t.VM != "" || t.Namespace != "" || t.Pod != "" || t.Context != "" {
+		return errors.New("the docker type takes container and user")
+	}
+
+	if !wordRE.MatchString(t.Container) {
+		return errors.New("the docker type needs container")
+	}
+
+	m.Destination = t.Container + ".docker"
+	m.Reach = "docker exec -i " + t.Container + " " + sshd
+	m.SSHArgs = append([]string{"-o", "ProxyCommand=" + m.Reach}, unpinned...)
+	m.Label = "container " + t.Container
+	m.Start = "docker start " + t.Container + " >/dev/null"
+	m.Stop = "docker stop " + t.Container + " >/dev/null"
+
+	return nil
+}
+
+// k8s: a pod with an SSH server in its image, reached through kubectl exec.
+func (t Target) k8s(m *Machine) error {
+	if t.Host != "" || t.Instance != "" || t.VM != "" {
+		return errors.New("the k8s type takes pod, namespace, container, context and user")
+	}
+
+	if !wordRE.MatchString(t.Pod) {
+		return errors.New("the k8s type needs pod")
+	}
+
+	kubectl := "kubectl"
+	m.Destination = t.Pod
+	m.Label = "pod " + t.Pod
+
+	for _, name := range []string{t.Context, t.Namespace, t.Container} {
+		if name != "" && !wordRE.MatchString(name) {
+			return fmt.Errorf("%q is not a name kubectl would take", name)
+		}
+	}
+
+	if t.Context != "" {
+		kubectl += " --context " + t.Context
+	}
+
+	if t.Namespace != "" {
+		kubectl += " -n " + t.Namespace
+		m.Destination += "." + t.Namespace
+		m.Label += " in namespace " + t.Namespace
+	}
+
+	kubectl += " exec -i " + t.Pod
+	if t.Container != "" {
+		kubectl += " -c " + t.Container
+	}
+
+	m.Destination += ".k8s"
+	m.Reach = kubectl + " -- " + sshd
+	m.SSHArgs = append([]string{"-o", "ProxyCommand=" + m.Reach}, unpinned...)
 
 	return nil
 }
@@ -274,12 +430,12 @@ func (t Target) finish(m Machine) (Machine, error) {
 	m.SSHArgs = append(m.SSHArgs, t.SSH...)
 
 	for _, entry := range t.Sync {
-		here, err := underHome("sync", entry.Here)
+		here, err := underHome("sync", entry.From)
 		if err != nil {
 			return Machine{}, err
 		}
 
-		there, err := underHome("sync", entry.There)
+		there, err := underHome("sync", entry.To)
 		if err != nil {
 			return Machine{}, err
 		}
@@ -287,21 +443,25 @@ func (t Target) finish(m Machine) (Machine, error) {
 		m.Sync = append(m.Sync, SyncFile{Here: here, There: there})
 	}
 
-	for _, path := range slices.Sorted(maps.Keys(t.Secrets)) {
-		rel, err := underHome("secrets", path)
+	for _, entry := range t.Secrets {
+		rel, err := underHome("secrets", entry.Path)
 		if err != nil {
 			return Machine{}, err
 		}
 
 		if slices.ContainsFunc(m.Sync, func(f SyncFile) bool { return f.There == rel }) {
-			return Machine{}, fmt.Errorf("%q is both in sync and in secrets", path)
+			return Machine{}, fmt.Errorf("%q is both in sync and in secrets", entry.Path)
 		}
 
-		if strings.TrimSpace(t.Secrets[path]) == "" {
-			return Machine{}, fmt.Errorf("secrets %q: no command to get it with", path)
+		if slices.ContainsFunc(m.Secrets, func(s Secret) bool { return s.Path == rel }) {
+			return Machine{}, fmt.Errorf("secrets %q: listed twice", entry.Path)
 		}
 
-		m.Secrets = append(m.Secrets, Secret{Path: rel, Command: t.Secrets[path]})
+		if strings.TrimSpace(entry.Command) == "" {
+			return Machine{}, fmt.Errorf("secrets %q: no command to get it with", entry.Path)
+		}
+
+		m.Secrets = append(m.Secrets, Secret{Path: rel, Command: entry.Command})
 	}
 
 	switch {
@@ -320,7 +480,10 @@ func (t Target) finish(m Machine) (Machine, error) {
 		m.Stop = t.Stop
 	}
 
-	if t.Tmux == nil || *t.Tmux {
+	tmux := t.Tmux == nil || *t.Tmux
+	m.Dir = t.Dir
+
+	if tmux {
 		m.Session = t.Session
 		if m.Session == "" {
 			m.Session = "work"
@@ -329,10 +492,8 @@ func (t Target) finish(m Machine) (Machine, error) {
 		if !sessionRE.MatchString(m.Session) {
 			return Machine{}, fmt.Errorf("session %q: letters, digits, - and _", m.Session)
 		}
-
-		m.Dir = t.Dir
-	} else if t.Session != "" || t.Dir != "" {
-		return Machine{}, fmt.Errorf("session and dir need tmux")
+	} else if t.Session != "" {
+		return Machine{}, errors.New("session needs tmux")
 	}
 
 	return m, nil

@@ -49,28 +49,50 @@ func Args(m config.Machine, home string) []string {
 	return args
 }
 
-// Attach is the full argument list for an interactive session: the tmux session
-// called session, or a login shell when it is empty.
-func Attach(m config.Machine, home, session string) []string {
-	args := append(Args(m, home), "-t", m.Destination)
-
-	if session == "" {
-		return args
+// command is the full command line, ssh first, that runs a line of shell on
+// the machine. An empty line asks for the user's login shell.
+func command(m config.Machine, home string, terminal bool, line string) []string {
+	argv := append([]string{"ssh"}, Args(m, home)...)
+	if terminal {
+		argv = append(argv, "-t")
 	}
 
-	return append(args, TmuxCommand(session, m.Dir))
+	argv = append(argv, m.Destination)
+	if line != "" {
+		argv = append(argv, line)
+	}
+
+	return argv
 }
 
-// Write is the argument list that replaces the file at rel, a path under the
-// home on the machine, with what ssh reads on its standard input. The file is
+// Attach is the command line for an interactive session: the tmux session
+// called session, or a login shell when it is empty.
+func Attach(m config.Machine, home, session string) []string {
+	switch {
+	case session != "":
+		return command(m, home, true, TmuxCommand(session, m.Dir))
+	case m.Dir != "":
+		return command(m, home, true, ShellCommand(m.Dir))
+	default:
+		return command(m, home, true, "")
+	}
+}
+
+// ShellCommand starts the user's login shell in dir. It is a line for the
+// shell on the machine.
+func ShellCommand(dir string) string {
+	return "cd " + shell.QuoteHome(dir) + ` && exec "${SHELL:-sh}" -l`
+}
+
+// Write is the command line that replaces the file at rel, a path under the
+// home on the machine, with what it reads on its standard input. The file is
 // private to the user and appears whole or not at all.
 func Write(m config.Machine, home, rel string) []string {
 	file := shell.QuoteHome("~/" + rel)
 	dir := shell.QuoteHome("~/" + filepath.Dir(rel))
 
-	command := "umask 077 && mkdir -p " + dir + " && cat > " + file + ".box-new && mv " + file + ".box-new " + file
-
-	return append(Args(m, home), m.Destination, command)
+	return command(m, home, false,
+		"umask 077 && mkdir -p "+dir+" && cat > "+file+".box-new && mv "+file+".box-new "+file)
 }
 
 // keeper holds one secret on the machine for as long as someone feeds it lines.
@@ -98,13 +120,25 @@ echo ready
 while IFS= read -r -t "$idle" _; do :; done
 `
 
-// Keep is the argument list that holds a secret at rel on the machine. ssh
+// Keep is the command line that holds a secret at rel on the machine. It
 // reads size bytes of content on its standard input, answers "ready", and then
 // expects a line more often than every idle seconds.
 func Keep(m config.Machine, home, rel string, size int, idle time.Duration) []string {
 	script := fmt.Sprintf(keeper, shell.QuoteHome("~/"+rel), size, int(idle.Seconds()))
 
-	return append(Args(m, home), m.Destination, "exec bash -c "+shell.Quote(script))
+	return command(m, home, false, "exec bash -c "+shell.Quote(script))
+}
+
+// Check asks whether the shared connection to the machine is already open: ssh
+// exits with 0 if it is.
+func Check(m config.Machine, home string) []string {
+	return append(append([]string{"ssh"}, Args(m, home)...), "-O", "check", m.Destination)
+}
+
+// SudoFree asks the machine whether sudo there works without a password: ssh
+// exits with 0 if it does.
+func SudoFree(m config.Machine, home string) []string {
+	return append(append([]string{"ssh"}, Args(m, home)...), "-a", m.Destination, "sudo -n true")
 }
 
 // TmuxCommand attaches to the session, creating it in dir first if it is not

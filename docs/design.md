@@ -97,7 +97,9 @@ A type fills these in from a shorter description:
 |---|---|---|---|
 | `ssh` | any host | none | `~/.ssh/config`, jump hosts included |
 | `lima` | a VM on this computer, or `on` another host | `limactl` | Lima's own `ssh.config` |
-| `d8` | a VM in Deckhouse Virtualization | `d8 v start`, `d8 v stop` | `ProxyCommand d8 v port-forward --stdio=true VM.NAMESPACE 22` |
+| `d8` | a VM in Deckhouse Virtualization | none by default | `ProxyCommand d8 v port-forward --stdio=true VM.NAMESPACE 22` |
+| `docker` | a container with an SSH server in its image | `docker start`, `docker stop` | `ProxyCommand docker exec -i NAME sshd -i` |
+| `k8s` | a pod with an SSH server in its image | none | `ProxyCommand kubectl exec -i POD -- sshd -i` |
 
 `d8` goes through the Kubernetes API. `d8 v port-forward` can carry UDP as well as
 TCP, but both ride the same API connection, so UDP there buys nothing: such a VM
@@ -116,12 +118,42 @@ target over ssh, as this target's ProxyCommand. The tool and its credentials
 stay on a machine that has them anyway; the machine in the middle is brought up
 first. One hop only: a chain of them is `~/.ssh/config`'s job.
 
+Often the credentials on that machine are root's (a cluster master: the
+kubeconfig is in root's home). `sudo: true` on the machine in the middle runs
+the command there under sudo. The difficulty is that the only channel to it is
+the pipe that is about to carry the SSH connection. So the ProxyCommand is box
+itself (`box _proxy`): it sends the password as the first line and then steps
+aside. On the far side a few lines of shell read that line, hand it to
+`sudo -v` only if sudo asks, and start the command with the pipe untouched.
+A refused password ends everything at once instead of leaving ssh waiting.
+The password is not asked for when the connection is already open or sudo
+wants none; it lives in box's memory and in the environment of its ssh for
+the time of the login.
+
+This relies on sudo remembering the password between `sudo -v` and the command
+in the same shell, which is its default without a terminal. Tried against a
+sudo of our own making, not yet against a real one that asks.
+
 Lima cannot go through `via`: it is what runs the local VM, so it is on this
 computer by definition. A VM under Lima on another host is that host as the
 `via` and the VM's address as an `ssh` target.
 
 Talking to the Kubernetes API from `box` itself would remove `d8` too, at the
 price of the cluster's whole authentication zoo inside our binary. Not planned.
+
+box has one interface: a machine with an SSH server. A container or a pod is
+supported when it has one, and how the connection gets there is the type's
+business. It does not need a port. `sshd -i` serves a single connection on its
+standard input, so `docker exec -i NAME sshd -i` and `kubectl exec -i POD --
+sshd -i` are ProxyCommands like any other, and with `via` and `sudo` they nest
+exactly as the `d8` command does. A container that publishes its SSH port is
+simply a host with a `port`.
+
+Entering a container with `docker exec` alone was written and removed. It gave
+a shell and the clipboard, and nothing that rides on SSH: no agent, no kept
+connection, no forwarding, and every later feature (images, links, ports) would
+have needed a second implementation for it. A machine that does not meet the
+interface is not supported; that is cheaper than a second-class kind of target.
 
 Another hypervisor is one more type, or no type at all: three lines in the
 config.
