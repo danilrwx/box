@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -197,6 +198,40 @@ func TestQuestionsDoNotMix(t *testing.T) {
 	}
 
 	wg.Wait()
+}
+
+// A program gives up on a slow answer and kills the tool it called. The lock
+// that tool held must not shut out everyone after it.
+func TestALockLeftByTheDeadIsTaken(t *testing.T) {
+	m := start(t, 30*time.Second, time.Hour)
+	m.clipboard.set(image)
+
+	// A process that has certainly ended.
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	lock := filepath.Join(m.run, "box", "clip", "lock")
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	pid := []byte(strconv.Itoa(gone.Process.Pid) + "\n")
+	if err := os.WriteFile(filepath.Join(lock, "pid"), pid, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	began := time.Now()
+
+	got, err := m.call("", "xclip", "-o", "-t", "image/png")
+	if err != nil || !bytes.Equal(got, image) {
+		t.Fatalf("behind a dead lock: %d bytes, %v", len(got), err)
+	}
+
+	if waited := time.Since(began); waited > 5*time.Second {
+		t.Errorf("waited %v for a lock nobody held", waited)
+	}
 }
 
 // When box goes, its end on the machine goes too, and the tools are what they
