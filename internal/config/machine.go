@@ -213,10 +213,10 @@ func (f *File) via(m *Machine, target Target) error {
 
 	// A container's docker is on that machine too. Under sudo it is left alone:
 	// starting it is not worth a second password.
-	if m.Type == "docker" {
+	if m.Type == "docker" || m.Type == "podman" {
 		for _, line := range []*string{&m.Start, &m.Stop} {
 			switch {
-			case !strings.HasPrefix(*line, "docker "):
+			case !strings.HasPrefix(*line, m.Type+" "):
 			case sudo:
 				*line = ""
 			default:
@@ -254,12 +254,12 @@ func (t Target) machine(name string) (Machine, error) {
 		err = t.lima(&machine)
 	case "d8":
 		err = t.d8(&machine)
-	case "docker":
-		err = t.docker(&machine)
+	case "docker", "podman":
+		err = t.docker(&machine, kind)
 	case "k8s":
 		err = t.k8s(&machine)
 	default:
-		err = fmt.Errorf(`type %q: use "ssh", "lima", "d8", "docker" or "k8s"`, kind)
+		err = fmt.Errorf(`type %q: use "ssh", "lima", "d8", "docker", "podman" or "k8s"`, kind)
 	}
 
 	if err == nil && kind != "ssh" && t.Port != 0 {
@@ -356,21 +356,23 @@ var unpinned = []string{
 
 // docker: a container with an SSH server in its image and your key in its
 // authorized_keys. docker exec carries the connection, so no port is published.
-func (t Target) docker(m *Machine) error {
+//
+// Podman is the same with its own program: tool is "docker" or "podman".
+func (t Target) docker(m *Machine, tool string) error {
 	if t.Host != "" || t.Instance != "" || t.VM != "" || t.Namespace != "" || t.Pod != "" || t.Context != "" {
-		return errors.New("the docker type takes container and user")
+		return fmt.Errorf("the %s type takes container and user", tool)
 	}
 
 	if !wordRE.MatchString(t.Container) {
-		return errors.New("the docker type needs container")
+		return fmt.Errorf("the %s type needs container", tool)
 	}
 
-	m.Destination = t.Container + ".docker"
-	m.Reach = "docker exec -i " + t.Container + " " + sshd
+	m.Destination = t.Container + "." + tool
+	m.Reach = tool + " exec -i " + t.Container + " " + sshd
 	m.SSHArgs = append([]string{"-o", "ProxyCommand=" + m.Reach}, unpinned...)
 	m.Label = "container " + t.Container
-	m.Start = "docker start " + t.Container + " >/dev/null"
-	m.Stop = "docker stop " + t.Container + " >/dev/null"
+	m.Start = tool + " start " + t.Container + " >/dev/null"
+	m.Stop = tool + " stop " + t.Container + " >/dev/null"
 
 	return nil
 }

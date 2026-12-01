@@ -224,6 +224,24 @@ targets:
 	}
 }
 
+// Podman is Docker with another program's name.
+func TestPodman(t *testing.T) {
+	file, err := config.Parse("targets: {api: {type: podman, container: api, user: dev}}")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	machine, err := file.Machine("api")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if machine.Reach != "podman exec -i api /usr/sbin/sshd -i" || machine.Destination != "dev@api.podman" ||
+		machine.Start != "podman start api >/dev/null" || machine.Label != "container api" {
+		t.Errorf("%+v", machine)
+	}
+}
+
 func TestSync(t *testing.T) {
 	file, err := config.Parse(`
 targets:

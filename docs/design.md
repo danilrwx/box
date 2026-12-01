@@ -149,6 +149,11 @@ sshd -i` are ProxyCommands like any other, and with `via` and `sudo` they nest
 exactly as the `d8` command does. A container that publishes its SSH port is
 simply a host with a `port`.
 
+Tried against a real container (Podman, Debian with `openssh-server`): the
+session in tmux, a copy from tmux reaching the client's clipboard, `sync`, a
+secret that is there during the session and gone after it, the forwarded agent,
+all over one connection. Not yet tried: Docker itself and `kubectl exec`.
+
 Entering a container with `docker exec` alone was written and removed. It gave
 a shell and the clipboard, and nothing that rides on SSH: no agent, no kept
 connection, no forwarding, and every later feature (images, links, ports) would

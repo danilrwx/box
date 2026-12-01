@@ -113,7 +113,7 @@ $ box ls
 
 | Key | What it does |
 |---|---|
-| `type` | what kind of machine: `ssh` (the default) for a host, `lima` for a Lima VM on this computer, `d8` for a VM in Deckhouse Virtualization, `docker` for a container, `k8s` for a pod |
+| `type` | what kind of machine: `ssh` (the default) for a host, `lima` for a Lima VM on this computer, `d8` for a VM in Deckhouse Virtualization, `docker` or `podman` for a container, `k8s` for a pod |
 | `host`, `user`, `port` | where ssh goes; `host` defaults to the target's name |
 | `instance` | which Lima VM, by its name in `limactl list`; `default` when left out |
 | `vm`, `namespace` | the virtual machine for `d8` |
@@ -141,7 +141,7 @@ the connection, and the server is started for it alone:
 ```yaml
 targets:
   api:                     # a container on this computer
-    type: docker
+    type: docker           # or podman
     container: api
     user: dev
     agent: true
@@ -290,7 +290,7 @@ Nothing is installed on the machine for this.
 | ✅ | sessions in tmux, named and default targets, hosts without configuration |
 | ✅ | the clipboard from the machine, in any terminal |
 | ✅ | one kept connection per machine |
-| ✅ | machine types: `ssh`, `lima`, `d8`, `docker`, `k8s`; a target reached through another (`via`) |
+| ✅ | machine types: `ssh`, `lima`, `d8`, `docker`, `podman`, `k8s`; a target reached through another (`via`) |
 | ✅ | files kept in step on the machine (`sync`): certificates, host lists |
 | ✅ | secrets from your password manager, on the machine for the session only |
 | ⏳ | screenshots: paste an image from your clipboard into an agent on the machine |

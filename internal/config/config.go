@@ -49,7 +49,7 @@ type Target struct {
 	// Type is the kind of machine, which is to say how its SSH server is
 	// reached: "ssh" (the default) for a host with an address, "lima" for a Lima
 	// VM on this computer, "d8" for a VM in Deckhouse Virtualization, "docker"
-	// for a container and "k8s" for a pod. box works with SSH machines only: a
+	// or "podman" for a container and "k8s" for a pod. box works with SSH machines only: a
 	// container or a pod must have an SSH server in its image.
 	Type string `yaml:"type"`
 
