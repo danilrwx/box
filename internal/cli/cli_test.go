@@ -207,10 +207,20 @@ func TestPower(t *testing.T) {
 }
 
 func TestList(t *testing.T) {
+	// "list" is what a hand types first; it must not go looking for a host.
+	alias := newWorld(t, targets)
+	if code := alias.app.Run([]string{"list"}); code != 0 || len(alias.ssh) != 0 {
+		t.Fatalf("box list: exit %d, ssh %q", code, alias.ssh)
+	}
+
 	w := newWorld(t, targets)
 
 	if code := w.app.Run([]string{"ls"}); code != 0 {
 		t.Fatal(w.err.String())
+	}
+
+	if alias.out.String() != w.out.String() {
+		t.Errorf("list and ls differ")
 	}
 
 	want := strings.Join([]string{

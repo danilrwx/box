@@ -118,7 +118,7 @@ func (a *App) run(args []string) (int, error) {
 	}
 
 	switch command {
-	case "ls":
+	case "ls", "list":
 		return 0, a.list(file, args[1:])
 	case "up", "down":
 		return 0, a.power(file, command, args[1:])
