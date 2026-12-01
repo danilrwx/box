@@ -348,7 +348,11 @@ func (t Target) d8(m *Machine) error {
 
 // sshd is the SSH server run for one connection, on a stream instead of a
 // port. The image has to have it installed; nothing has to be running.
-const sshd = "/usr/sbin/sshd -i"
+//
+// -e: it logs to its standard error, which comes back to the terminal, and at
+// this level only when something is wrong. Left to log to syslog, as -i alone
+// does, it dies right after the banner under kubectl exec.
+const sshd = "/usr/sbin/sshd -i -e -o LogLevel=ERROR"
 
 // A container's host key changes every time the container is made again, and
 // the way to it (the docker socket, the cluster's API) already says whose it

@@ -152,7 +152,9 @@ simply a host with a `port`.
 Tried against a real container (Podman, Debian with `openssh-server`): the
 session in tmux, a copy from tmux reaching the client's clipboard, `sync`, a
 secret that is there during the session and gone after it, the forwarded agent,
-all over one connection. Not yet tried: Docker itself and `kubectl exec`.
+all over one connection. The same against a real pod through `kubectl exec`,
+which found that `sshd -i` must be told to log to its standard error there.
+Not yet tried: Docker itself.
 
 Entering a container with `docker exec` alone was written and removed. It gave
 a shell and the clipboard, and nothing that rides on SSH: no agent, no kept
