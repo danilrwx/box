@@ -17,6 +17,7 @@ package paste_test
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -125,7 +126,18 @@ func (m *machine) call(stdin string, name string, args ...string) ([]byte, error
 	cmd.Env = m.env()
 	cmd.Stdin = strings.NewReader(stdin)
 
-	return cmd.Output()
+	began := time.Now()
+	out, err := cmd.Output()
+
+	// What the tool said for itself, when it failed: the only trace there is.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+		m.t.Logf("%s %v after %v: %s", name, args, time.Since(began).Round(time.Millisecond), exit.Stderr)
+	} else if err != nil {
+		m.t.Logf("%s %v after %v: %v", name, args, time.Since(began).Round(time.Millisecond), err)
+	}
+
+	return out, err
 }
 
 func TestAnImageReachesTheProgramThatAsks(t *testing.T) {
