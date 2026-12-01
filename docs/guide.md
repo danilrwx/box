@@ -1,0 +1,317 @@
+# Guide
+
+Everything `box` can be told, and what it does with it. The [README](../README.md)
+is the short version; [design.md](design.md) argues why things are the way they
+are.
+
+- [The configuration](#the-configuration)
+- [Kinds of machine](#kinds-of-machine): [hosts](#hosts), [Lima](#lima),
+  [pods](#pods), [containers](#containers), [Deckhouse Virtualization](#deckhouse-virtualization)
+- [Through another machine](#through-another-machine), and [as root there](#as-root-there)
+- [Sessions](#sessions)
+- [The clipboard](#the-clipboard)
+- [Screenshots](#screenshots)
+- [Files kept in step](#files-kept-in-step)
+- [Secrets for the length of a session](#secrets-for-the-length-of-a-session)
+- [The SSH agent](#the-ssh-agent)
+- [Every key](#every-key)
+
+## The configuration
+
+`~/.config/box/config.yaml`, or the file `BOX_CONFIG` names. Without one, `box
+HOST` still works for any host ssh knows.
+
+```yaml
+default: vm            # what a bare "box" opens; not needed with one target
+
+targets:
+  vm:
+    type: lima
+  server:
+```
+
+A target's name is lower-case letters, digits, `-` and `_`. A key box does not
+know is an error with its line, not a setting that silently does nothing.
+
+## Kinds of machine
+
+box has one interface: a machine with an SSH server. The `type` of a target says
+how the connection gets to it.
+
+### Hosts
+
+```yaml
+targets:
+  server:                # the name is the host: ~/.ssh/config does the rest
+
+  build:
+    host: build.example.com
+    user: dev
+    port: 2222
+    ssh: ["-J", "jump"]  # anything else ssh should hear
+```
+
+`type: ssh` is the default and need not be written. Jump hosts, keys and
+certificates are your ssh configuration's business; box runs the system `ssh`.
+
+### Lima
+
+```yaml
+targets:
+  vm:
+    type: lima
+    instance: default    # the name in "limactl list"; "default" when left out
+```
+
+box uses the ssh configuration Lima writes for the instance, and starts the VM
+before connecting if it is not running.
+
+### Pods
+
+```yaml
+targets:
+  web:
+    type: k8s
+    pod: web-0
+    namespace: team
+    container: app       # when the pod has several
+    context: staging     # when it is not kubectl's current one
+    user: dev
+```
+
+The pod's image needs an SSH server (`openssh-server`) and your public key in
+the user's `authorized_keys`. It does not need a Service, a published port or a
+running sshd: `kubectl exec` carries the connection, and the server is started
+for it alone. Because it is plain SSH from there on, nothing is missing in a
+pod: the agent, tmux, files, secrets.
+
+### Containers
+
+```yaml
+targets:
+  api:
+    type: docker         # or podman
+    container: api
+    user: dev
+```
+
+The same as a pod, with `docker exec` or `podman exec` carrying the connection.
+box starts a stopped container before entering it and does not create one. A
+container that publishes its SSH port is simply a host:
+
+```yaml
+  published:
+    host: localhost
+    port: 2222
+```
+
+The host key of a pod or a container is not checked: it changes whenever the
+container is made again, and the way to it, the Docker socket or the cluster's
+API, already says whose it is.
+
+### Deckhouse Virtualization
+
+```yaml
+targets:
+  dev:
+    type: d8
+    vm: dev
+    namespace: team
+    context: staging     # when it is not the kubeconfig's current one
+    user: cloud
+```
+
+A virtual machine in [Deckhouse Virtualization](https://deckhouse.io/products/virtualization-platform/)
+is reached with `d8 v port-forward`, the way `d8 v ssh` does it. It needs the
+`d8` program and a kubeconfig where the command runs.
+
+## Through another machine
+
+`kubectl`, `d8` and their credentials do not have to be on your computer. With
+`via`, what reaches the machine runs on another target that already has them:
+
+```yaml
+targets:
+  master-0:
+    host: master-0.example.com
+
+  web:
+    type: k8s
+    pod: web-0
+    namespace: team
+    via: master-0        # kubectl runs on master-0
+```
+
+`box web` goes to `master-0` over ssh and from there into the pod. For a plain
+host, `via` makes the other target a jump host. The machine in the middle is
+brought up first if it has a `start`. Nothing of yours is left on it: files,
+secrets and the agent go to the target only, and it never gets your agent. A
+`context` in such a target is looked up in that machine's kubeconfig.
+
+Each target keeps a connection of its own, so two targets may name the same
+machine and reach it two ways.
+
+### As root there
+
+On a cluster master the credentials are usually root's:
+
+```yaml
+targets:
+  master-0:
+    host: master-0.example.com
+    sudo: true                            # kubectl and d8 run as root here
+    sudo_password: pass show work/sudo    # optional; otherwise box asks
+```
+
+The command runs the way `sudo -i` runs it, with root's own home and PATH. The
+password is asked for once, only if sudo there wants one, and not at all while
+a connection to the target is already open. It travels inside the SSH
+connection to sudo's standard input and appears in no command line. A password
+sudo refuses is said so: `box: on the way: sudo did not accept the password`.
+
+`sudo` matters only for a command run on the way (`k8s`, `docker`, `d8`); a jump
+needs no rights on the machine it passes.
+
+## Sessions
+
+`box TARGET` attaches to the tmux session `work` on the machine and creates it
+the first time; `box TARGET api` does the same with a session called `api`.
+
+```yaml
+targets:
+  server:
+    session: main        # instead of "work"
+    dir: ~/w             # where a new session starts
+    tmux: false          # a plain login shell instead
+```
+
+Leave with tmux's own detach, `Ctrl-b d`: the session stays on the machine and
+the next `box` shows it again. If nothing answers, `Enter ~ .` makes ssh itself
+let go. With `tmux: false` nothing holds the shell, and leaving ends what ran in
+it.
+
+`start` and `stop` are shell commands on your computer for `box up` and `box
+down`. `start` also runs before every connection, so it must be safe to repeat.
+
+## The clipboard
+
+A program on a remote machine has one way to reach your clipboard: it prints an
+escape sequence (OSC 52) and hopes the terminal understands. Some terminals do.
+Terminal.app does not, and the text is lost without a word.
+
+box stands between ssh and your terminal and reads the stream itself. A copy
+request is taken out and handed to `pbcopy`, `wl-copy` or `xclip`; everything
+else passes through byte for byte.
+
+- The machine may **write** your clipboard. A request to **read** it is dropped:
+  the answer would be your clipboard typed into the remote machine.
+- Where your computer has no clipboard, requests are left in the stream for the
+  terminal.
+
+Nothing is installed on the machine for this. One thing is needed there: inside
+tmux, a program's copy request reaches the terminal only with `set -g
+set-clipboard on` in the machine's `tmux.conf`. tmux's own copy mode works
+without it.
+
+## Screenshots
+
+Take a screenshot on your computer and press Ctrl+V in a coding agent on the
+machine: the image is there. A program on a remote machine looks for an image
+with `xclip` or `wl-paste`, finds no clipboard and gives up. box puts scripts
+under those two names into `~/.local/bin` on the machine, and while a session
+is open they ask your computer instead.
+
+- **Only images, only when asked.** The text on your clipboard is never given
+  to the machine, whatever it asks for: it may be a password.
+- **Nothing is replaced.** A tool of your own with one of those names stays.
+  Without a session the scripts hand over to the real program, if there is one.
+- `images: false` in a target keeps box from putting anything there.
+
+The machine needs `bash`, and `~/.local/bin` on the PATH, where Debian and
+Ubuntu put it once the directory exists. A tmux pane opened before that
+directory existed has to be opened again.
+
+## Files kept in step
+
+Some things are produced on your computer and used on the machine: an SSH
+certificate that a company tool signs every hour, the list of hosts it writes.
+Installing and registering that tool on every machine is the wrong answer.
+`sync` sends the files instead:
+
+```yaml
+targets:
+  vm:
+    type: lima
+    agent: true
+    sync:
+      - ~/.ssh/id_ed25519.pub
+      - ~/.ssh/id_ed25519-cert.pub
+      - from: ~/.ssh/work_hosts
+        to: ~/.ssh/config.d/work
+```
+
+An entry is a path under your home, the same on both sides, or `from` and `to`
+for a different path there. The files are copied when a session opens and again
+within seconds of changing while it is open; one that is not there yet is sent
+when it appears. The private key never travels: ssh on the machine pairs the
+certificate with the key in your forwarded agent.
+
+Do not list secrets here. A synced file is a file on the machine.
+
+## Secrets for the length of a session
+
+A token that a program insists on reading from a file should not stay on the
+machine after you leave. `secrets` names the file there and the command on your
+computer that prints it, your password manager:
+
+```yaml
+targets:
+  vm:
+    secrets:
+      - path: ~/.netrc
+        command: pass show work/netrc
+      - path: ~/.config/gh/token
+        command: gopass show -o gh/token
+```
+
+When a session opens, box runs the commands (the store asks for its passphrase
+as usual) and puts the results in the machine's memory, never on its disk,
+behind a link at the path. They are removed when the session ends, at once if
+box is killed, and within half a minute of a connection that went silent. A file
+that is already at the path is never replaced. The machine needs `bash`.
+
+While the session is open, anything running as you on the machine can read
+them. That is what a session is; the point is that nothing is left after it.
+
+## The SSH agent
+
+```yaml
+targets:
+  vm:
+    agent: true          # forward it; false forbids; unset leaves it to ssh
+```
+
+With the agent forwarded, Git and ssh on the machine sign with the key that
+stays on your computer. Whoever is root on the machine can ask your agent for
+signatures while you are connected; an agent that confirms every use
+(`ssh-add -c`) shows you each request.
+
+## Every key
+
+| Key | What it does |
+|---|---|
+| `type` | `ssh` (the default), `lima`, `k8s`, `docker`, `podman` or `d8` |
+| `host`, `user`, `port` | where ssh goes; `host` defaults to the target's name |
+| `instance` | the Lima VM; `default` when left out |
+| `pod`, `namespace`, `container`, `context` | the pod for `k8s` |
+| `container`, `user` | the container for `docker` and `podman` |
+| `vm`, `namespace`, `context` | the virtual machine for `d8` |
+| `via` | another target to go through |
+| `sudo`, `sudo_password` | on a target used in `via`: run the command there as root; the command here that prints the password |
+| `session`, `dir`, `tmux` | the tmux session (`work`), where it starts, and `false` for a login shell |
+| `agent` | `true` forwards the SSH agent, `false` forbids it |
+| `images` | `false` to keep box's `xclip` and `wl-paste` off the machine |
+| `sync` | files kept the same on the machine |
+| `secrets` | files on the machine for the length of a session |
+| `ssh` | extra arguments for ssh |
+| `start`, `stop` | shell commands that bring the machine up and down |
