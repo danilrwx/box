@@ -44,6 +44,12 @@ on = "xeon"
 [target.xeon-vm.setup]
 copy = "~/dotfiles"
 run = "./install"
+
+[target.cluster-vm]    # a VM in Deckhouse Virtualization
+backend = "d8"
+vm = "dev"
+namespace = "danil"
+user = "cloud"
 ```
 
 ## Parts
@@ -57,7 +63,7 @@ client (macOS / Debian / OpenBSD)            machine
 │   ├ connections to targets   │  transport │   │   wl-copy, xdg-open  │
 │   ├ clipboard, notifications │            │   └ files, ports         │
 │   └ screenshot watcher       │            └──────────────────────────┘
-│ backends: lima, ssh, …       │
+│ backends: ssh, lima, d8, …   │
 └──────────────────────────────┘
 ```
 
@@ -68,6 +74,25 @@ client (macOS / Debian / OpenBSD)            machine
   without the background features.
 - The **binary on the machine** is the same one. The client uploads it on first
   connect and replaces it when versions differ.
+
+## Backends
+
+A backend answers two questions: how to switch the machine on and off, and what to
+put in front of `ssh` to reach it. The second answer is an ordinary SSH option, so
+nothing above the backend knows which one it is talking to.
+
+| Backend | The machine | On and off | How SSH reaches it |
+|---|---|---|---|
+| `ssh` | any host | not ours to switch | `~/.ssh/config`, jump hosts included |
+| `lima` | a VM on this computer, or `on` another host | `limactl` | Lima's own `ssh.config` |
+| `d8` | a VM in Deckhouse Virtualization | `d8 v start`, `d8 v stop` | `ProxyCommand d8 v port-forward --stdio=true VM.NAMESPACE 22` |
+
+`d8` goes through the Kubernetes API, so there is no UDP path to such a VM: it
+always uses the SSH transport, and its speed is that of the API connection.
+Creating the VM itself (a `VirtualMachine` manifest and its disk) stays with
+`kubectl`; `box` starts, stops and enters what exists.
+
+Another hypervisor is one more row: VirtualBox, libvirt, a cloud.
 
 ## Transport
 
@@ -172,6 +197,12 @@ Pasting an image on Linux asks the clipboard tools directly:
 So an `xclip` shim that answers `TARGETS` and returns the image makes Ctrl+V with
 a screenshot work on the machine. This code path does not look at
 `SSH_CONNECTION`.
+
+### Deckhouse Virtualization gives an SSH path
+
+`d8 v port-forward --stdio=true %h %p` works as an SSH `ProxyCommand`; the `d8`
+CLI builds the same string for `d8 v ssh` and for its Ansible inventory (seen in
+the virtualization repository, `src/cli`). Not tried with `box`.
 
 ### QUIC in Go can move a connection
 
