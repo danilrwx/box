@@ -114,11 +114,17 @@ type Target struct {
 	Start string `yaml:"start"`
 	Stop  string `yaml:"stop"`
 
-	// Session is the tmux session a bare "box TARGET" attaches to; "work" when
-	// empty. Dir is where a session starts. "tmux: false" gives a login shell.
+	// Multiplexer is what holds the session on the machine: "tmux", "zellij" or
+	// "herdr", or "none" for a plain login shell. Left out, it is tmux where the
+	// machine has it and a shell where it does not. Attach is a command of your
+	// own instead, with {session} where the session's name goes.
+	Multiplexer string `yaml:"multiplexer"`
+	Attach      string `yaml:"attach"`
+
+	// Session is the session a bare "box TARGET" attaches to; "work" when empty.
+	// Dir is where it starts.
 	Session string `yaml:"session"`
 	Dir     string `yaml:"dir"`
-	Tmux    *bool  `yaml:"tmux"`
 }
 
 // Path is where the configuration lives: $BOX_CONFIG, or box/config.yaml in the
@@ -280,7 +286,7 @@ func decodeKnown(node *yaml.Node, out any) error {
 }
 
 // renamed are keys that had another name once, and what they are called now.
-var renamed = map[string]string{"preset": "type"}
+var renamed = map[string]string{"preset": "type", "tmux": "multiplexer"}
 
 var unknownFieldRE = regexp.MustCompile(`field (\S+) not found in type \S+`)
 

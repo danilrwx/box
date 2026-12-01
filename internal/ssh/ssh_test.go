@@ -35,22 +35,22 @@ func TestAttach(t *testing.T) {
 	}{
 		{
 			"a host: one shared connection and the tmux session",
-			config.Machine{Name: "home", Destination: "server", Multiplex: true, SSHArgs: []string{"-A"}, Dir: "~/w"},
+			config.Machine{Name: "home", Destination: "server", Multiplex: true, SSHArgs: []string{"-A"}, Multiplexer: "tmux", Dir: "~/w"},
 			"work",
 			[]string{
 				"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-home-%C", "-o", "ControlPersist=10m",
-				"-A", "-t", "server", `exec tmux new-session -A -s 'work' -c "$HOME"/'w'`,
+				"-A", "-t", "server", `cd "$HOME"/'w'; exec tmux new-session -A -s 'work'`,
 			},
 		},
 		{
 			"Lima keeps its own connection; its config is found from the home",
-			config.Machine{Destination: "lima-default", SSHArgs: []string{"-F", "~/.lima/default/ssh.config"}},
+			config.Machine{Destination: "lima-default", SSHArgs: []string{"-F", "~/.lima/default/ssh.config"}, Multiplexer: "tmux"},
 			"api",
 			[]string{"ssh", "-F", "/home/d/.lima/default/ssh.config", "-t", "lima-default", "exec tmux new-session -A -s 'api'"},
 		},
 		{
 			"no session is a login shell",
-			config.Machine{Destination: "cloud@dev.team"},
+			config.Machine{Destination: "cloud@dev.team", Multiplexer: "none"},
 			"",
 			[]string{"ssh", "-t", "cloud@dev.team"},
 		},
@@ -65,33 +65,46 @@ func TestAttach(t *testing.T) {
 	}
 }
 
-func TestTmuxCommandDir(t *testing.T) {
-	tests := map[string]string{
-		"":          "exec tmux new-session -A -s 'work'",
-		"~":         `exec tmux new-session -A -s 'work' -c "$HOME"`,
-		"~/my code": `exec tmux new-session -A -s 'work' -c "$HOME"/'my code'`,
-		"/srv/app":  "exec tmux new-session -A -s 'work' -c '/srv/app'",
-	}
+// Without a multiplexer named, the machine decides: tmux if it has one, a shell
+// if it does not. Run for real with a PATH that has neither, then one that has.
+func TestTheMachineDecides(t *testing.T) {
+	line := ssh.SessionCommand(config.Machine{Multiplexer: config.Auto, Dir: "~/my code"}, "work")
 
-	for dir, want := range tests {
-		if got := ssh.TmuxCommand("work", dir); got != want {
-			t.Errorf("dir %q: %s", dir, got)
-		}
-	}
-
-	// And the shell turns the home form into a path under its own home.
-	script := "set -- " + strings.TrimPrefix(ssh.TmuxCommand("work", "~/my code"), "exec tmux ") + `; printf %s "$6"`
-
-	cmd := exec.Command("sh", "-c", script)
-	cmd.Env = []string{"HOME=/remote/home"}
-
-	out, err := cmd.Output()
-	if err != nil {
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, "my code"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	if string(out) != "/remote/home/my code" {
-		t.Errorf("the directory reached tmux as %q", out)
+	bin := t.TempDir()
+	shellScript := "#!/bin/sh\necho \"a shell in $(pwd) with $*\"\n"
+
+	if err := os.WriteFile(filepath.Join(bin, "myshell"), []byte(shellScript), 0o755); err != nil { //nolint:gosec // a script must be executable
+		t.Fatal(err)
+	}
+
+	run := func() string {
+		cmd := exec.Command("/bin/sh", "-c", line)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + bin, "SHELL=" + filepath.Join(bin, "myshell")}
+
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+
+		return strings.TrimSpace(string(out))
+	}
+
+	if got, want := run(), "a shell in "+filepath.Join(home, "my code")+" with -l"; got != want {
+		t.Errorf("without tmux: %q, want %q", got, want)
+	}
+
+	tmux := "#!/bin/sh\necho \"tmux in $(pwd) with $*\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(tmux), 0o755); err != nil { //nolint:gosec // a script must be executable
+		t.Fatal(err)
+	}
+
+	if got, want := run(), "tmux in "+filepath.Join(home, "my code")+" with new-session -A -s work"; got != want {
+		t.Errorf("with tmux: %q, want %q", got, want)
 	}
 }
 
@@ -132,9 +145,9 @@ func TestWriteReplacesTheFile(t *testing.T) {
 }
 
 func TestShellInADirectory(t *testing.T) {
-	got := ssh.Attach(config.Machine{Destination: "server", Dir: "~/w"}, "/home/d", "")
+	got := ssh.Attach(config.Machine{Destination: "server", Multiplexer: config.None, Dir: "~/w"}, "/home/d", "")
 
-	want := []string{"ssh", "-t", "server", `cd "$HOME"/'w' && exec "${SHELL:-sh}" -l`}
+	want := []string{"ssh", "-t", "server", `cd "$HOME"/'w'; exec "${SHELL:-sh}" -l`}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Attach = %q", got)
 	}

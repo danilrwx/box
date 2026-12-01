@@ -39,8 +39,9 @@ The connection drops and the key is asked for again.
 create machines and does not set them up. It gets you in and keeps the small
 things working.
 
-- **One command, one session.** `box` attaches to your tmux session on the
-  machine, creating it the first time. Close the laptop; the work stays.
+- **One command, one session.** `box` attaches to your session on the machine,
+  creating it the first time, in tmux, zellij or what you name. Close the
+  laptop; the work stays.
 - **The clipboard comes home.** Yank in Vim, copy in tmux, `/copy` in Claude
   Code: the text is on your computer's clipboard, even in a terminal that never
   supported it.
@@ -70,8 +71,9 @@ $ box server          # a host from ~/.ssh/config: nothing to configure
 $ box server api      # a second session on the same machine
 ```
 
-The client runs on macOS, Linux and OpenBSD. The machine needs an SSH server,
-`tmux` and `bash`.
+The client runs on macOS, Linux and OpenBSD. The machine needs an SSH server.
+With tmux there the session outlives the connection; without it you get a
+shell.
 
 ## Targets
 
@@ -139,7 +141,7 @@ Each is explained in the [guide](docs/guide.md).
 
 | | |
 |---|---|
-| ✅ | sessions in tmux, named and default targets, hosts without configuration |
+| ✅ | sessions held by tmux, zellij, herdr or a command of your own; hosts without configuration |
 | ✅ | hosts, Lima VMs, pods, containers, Deckhouse VMs; one target through another |
 | ✅ | the clipboard from the machine, in any terminal |
 | ✅ | screenshots: an image from your clipboard into an agent on the machine |
@@ -154,7 +156,7 @@ Each is explained in the [guide](docs/guide.md).
 ```
 box                   the session on the default target
 box TARGET            the session on that target, or on any host ssh knows
-box TARGET SESSION    another tmux session there
+box TARGET SESSION    another session there
 box ls                the configured targets
 box up TARGET         bring the machine up
 box down TARGET       stop it
@@ -162,8 +164,8 @@ box version
 ```
 
 `box completion bash` (or `zsh`, `fish`) prints a completion script: commands and
-your targets on Tab. Leave a session with tmux's own `Ctrl-b d`; it stays on the
-machine.
+your targets on Tab. Leave a session the way its multiplexer detaches, `Ctrl-b
+d` in tmux; it stays on the machine.
 
 ## Building and testing
 

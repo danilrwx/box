@@ -30,7 +30,9 @@ import (
 	"time"
 
 	"github.com/danilrwx/box/internal/cli"
+	"github.com/danilrwx/box/internal/config"
 	"github.com/danilrwx/box/internal/paste"
+	"github.com/danilrwx/box/internal/ssh"
 )
 
 const targets = `
@@ -43,8 +45,14 @@ targets:
     dir: ~/w
   plain:
     host: plain.example.com
-    tmux: false
+    multiplexer: none
 `
+
+// auto is the session line when the target names no multiplexer: tmux where the
+// machine has it, a login shell where it does not.
+func auto(dir, session string) string {
+	return ssh.SessionCommand(config.Machine{Multiplexer: config.Auto, Dir: dir}, session)
+}
 
 // control is how every ssh to a target begins: its own kept connection.
 func control(target string) []string {
@@ -199,23 +207,23 @@ func TestSession(t *testing.T) {
 	}{
 		{
 			"bare box is the default target, brought up first", nil,
-			[]string{"ssh", "-F", "/home/d/.lima/default/ssh.config", "-t", "lima-default", "exec tmux new-session -A -s 'work'"},
+			[]string{"ssh", "-F", "/home/d/.lima/default/ssh.config", "-t", "lima-default", auto("", "work")},
 			[]string{"limactl list --format '{{.Status}}' default | grep -qx Running || limactl start default"},
 		},
 		{
 			"a target",
 			[]string{"server"},
-			with("server", "-t", "server", `exec tmux new-session -A -s 'work' -c "$HOME"/'w'`), nil,
+			with("server", "-t", "server", auto("~/w", "work")), nil,
 		},
 		{
 			"a named session",
 			[]string{"server", "api"},
-			with("server", "-t", "server", `exec tmux new-session -A -s 'api' -c "$HOME"/'w'`), nil,
+			with("server", "-t", "server", auto("~/w", "api")), nil,
 		},
 		{
 			"a host that is only in ~/.ssh/config",
 			[]string{"build"},
-			with("build", "-t", "build", "exec tmux new-session -A -s 'work'"), nil,
+			with("build", "-t", "build", auto("", "work")), nil,
 		},
 		{"a login shell", []string{"plain"}, with("plain", "-t", "plain.example.com"), nil},
 	}
@@ -261,7 +269,7 @@ func TestRefusals(t *testing.T) {
 		problem       string
 	}{
 		{"a broken configuration", "targets: {a: {hots: 1}}", []string{"a"}, `unknown key "hots"`},
-		{"a session where there is no tmux", targets, []string{"plain", "api"}, "tmux: false"},
+		{"a session where there is nothing to hold one", targets, []string{"plain", "api"}, "no sessions to name"},
 		{"a session name for the shell to chew on", targets, []string{"server", "a;b"}, "session"},
 		{"an option box does not have", targets, []string{"-oProxyCommand=x"}, "flag provided but not defined"},
 		{"an option smuggled in as a target", targets, []string{"--", "-oProxyCommand=x"}, "no target"},
@@ -597,7 +605,7 @@ func TestContainers(t *testing.T) {
 			"a local container: docker exec carries the connection",
 			"api",
 			with(control("api"), []string{"-o", "ProxyCommand=docker exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR"}, unpinned,
-				[]string{"-A", "-t", "dev@api.docker", "exec tmux new-session -A -s 'work' -c '/src'"}),
+				[]string{"-A", "-t", "dev@api.docker", auto("/src", "work")}),
 			[]string{"docker start api >/dev/null"},
 		},
 		{
@@ -606,13 +614,13 @@ func TestContainers(t *testing.T) {
 			with(control("remote"), []string{
 				"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-build-%%C' '-o' 'ControlPersist=10m' ` +
 					`'-a' 'build.example.com' 'docker exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR'`,
-			}, unpinned, []string{"-t", "api.docker", "exec tmux new-session -A -s 'work'"}),
+			}, unpinned, []string{"-t", "api.docker", auto("", "work")}),
 			[]string{"'ssh' '-a' 'build.example.com' 'docker start api >/dev/null'"},
 		},
 		{
 			"a container that publishes a port is a host",
 			"published",
-			with(control("published"), []string{"-p", "2222", "-t", "localhost", "exec tmux new-session -A -s 'work'"}),
+			with(control("published"), []string{"-p", "2222", "-t", "localhost", auto("", "work")}),
 			nil,
 		},
 	}
@@ -778,5 +786,61 @@ func TestImagesForTheSession(t *testing.T) {
 
 	if code := w.app.Run([]string{"server"}); code != 0 || len(w.events) != 1 {
 		t.Errorf("exit %d, events %q", code, w.events)
+	}
+}
+
+// What holds the session is the user's choice: a multiplexer box knows, a
+// command of their own, or nothing.
+func TestMultiplexers(t *testing.T) {
+	w := newWorld(t, `
+targets:
+  t: {multiplexer: tmux}
+  z: {multiplexer: zellij, dir: ~/w}
+  hd: {multiplexer: herdr}
+  n: {multiplexer: none}
+  own: {attach: "screen -xRR {session}"}
+  fixed: {attach: "abduco -A main"}
+`)
+
+	tests := []struct {
+		args []string
+		line string
+	}{
+		{[]string{"t"}, "exec tmux new-session -A -s 'work'"},
+		{[]string{"t", "api"}, "exec tmux new-session -A -s 'api'"},
+		{[]string{"z"}, `cd "$HOME"/'w'; exec zellij attach --create 'work'`},
+		{[]string{"z", "api"}, `cd "$HOME"/'w'; exec zellij attach --create 'api'`},
+		{[]string{"hd"}, "exec herdr"},
+		{[]string{"own"}, "screen -xRR 'work'"},
+		{[]string{"own", "api"}, "screen -xRR 'api'"},
+		{[]string{"fixed"}, "abduco -A main"},
+	}
+
+	for _, tt := range tests {
+		w.ssh = nil
+
+		if code := w.app.Run(tt.args); code != 0 {
+			t.Fatalf("%q: %s", tt.args, w.err.String())
+		}
+
+		if got := w.ssh[0][len(w.ssh[0])-1]; got != tt.line {
+			t.Errorf("%q runs %q, want %q", tt.args, got, tt.line)
+		}
+	}
+
+	// A shell is ssh's own: no command at all.
+	w.ssh = nil
+
+	if code := w.app.Run([]string{"n"}); code != 0 || w.ssh[0][len(w.ssh[0])-1] != "n" {
+		t.Errorf("a plain shell: exit %d, %q", code, w.ssh)
+	}
+
+	// And a name means nothing where sessions have none.
+	for _, args := range [][]string{{"n", "api"}, {"hd", "api"}, {"fixed", "api"}} {
+		w.err.Reset()
+
+		if code := w.app.Run(args); code != 1 || !strings.Contains(w.err.String(), "no sessions to name") {
+			t.Errorf("%q: exit %d, %q", args, code, w.err.String())
+		}
 	}
 }

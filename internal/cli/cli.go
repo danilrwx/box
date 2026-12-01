@@ -150,7 +150,7 @@ func (a *App) command() *ucli.Command {
 		Name:      "box",
 		Usage:     "one command to the machine you work on",
 		UsageText: "box [TARGET [SESSION]]\nbox COMMAND",
-		Description: "box attaches to your tmux session on a machine and brings what you copy there\n" +
+		Description: "box attaches to your session on a machine and brings what you copy there\n" +
 			"to this computer's clipboard. A TARGET is described in " + path + ",\n" +
 			"or is any host ssh knows.",
 		Version:               version.Version,
@@ -333,8 +333,8 @@ func (a *App) session(args []string) error {
 	session := machine.Session
 
 	if len(args) == 2 {
-		if session == "" {
-			return fmt.Errorf("target %q has tmux: false, so there are no sessions to name", name)
+		if !machine.Named() {
+			return fmt.Errorf("target %q has no sessions to name (multiplexer: %s)", name, machine.Multiplexer)
 		}
 
 		if session = args[1]; !config.ValidSession(session) {

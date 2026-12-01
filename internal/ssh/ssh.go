@@ -66,23 +66,48 @@ func command(m config.Machine, home string, terminal bool, line string) []string
 	return argv
 }
 
-// Attach is the command line for an interactive session: the tmux session
-// called session, or a login shell when it is empty.
+// Attach is the command line for an interactive session called session; the
+// name is empty where the machine's sessions have none.
 func Attach(m config.Machine, home, session string) []string {
-	switch {
-	case session != "":
-		return command(m, home, true, TmuxCommand(session, m.Dir))
-	case m.Dir != "":
-		return command(m, home, true, ShellCommand(m.Dir))
-	default:
-		return command(m, home, true, "")
-	}
+	return command(m, home, true, SessionCommand(m, session))
 }
 
-// ShellCommand starts the user's login shell in dir. It is a line for the
-// shell on the machine.
-func ShellCommand(dir string) string {
-	return "cd " + shell.QuoteHome(dir) + ` && exec "${SHELL:-sh}" -l`
+// SessionCommand is the line the machine's shell runs to open the session: the
+// multiplexer attaching to it or creating it, or a login shell. Empty when ssh's
+// own login shell is all that is wanted.
+func SessionCommand(m config.Machine, session string) string {
+	const login = `exec "${SHELL:-sh}" -l`
+
+	name := shell.Quote(session)
+
+	var line string
+
+	switch m.Multiplexer {
+	case "tmux":
+		line = "exec tmux new-session -A -s " + name
+	case "zellij":
+		line = "exec zellij attach --create " + name
+	case "herdr":
+		line = "exec herdr"
+	case config.Custom:
+		line = strings.ReplaceAll(m.Attach, "{session}", name)
+	case config.None:
+		if m.Dir == "" {
+			return ""
+		}
+
+		line = login
+	default:
+		// Not everyone has tmux, and nobody should need it to get in.
+		line = "if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s " + name + "; else " + login + "; fi"
+	}
+
+	if m.Dir != "" {
+		// A directory that is not there is said so by the shell, and we go on.
+		line = "cd " + shell.QuoteHome(m.Dir) + "; " + line
+	}
+
+	return line
 }
 
 // Write is the command line that replaces the file at rel, a path under the
@@ -146,17 +171,6 @@ func SudoFree(m config.Machine, home string) []string {
 // runs script, which is paste.Server.
 func Paste(m config.Machine, home, script string) []string {
 	return command(m, home, false, "exec bash -c "+shell.Quote(script))
-}
-
-// TmuxCommand attaches to the session, creating it in dir first if it is not
-// there. It is a line for the remote shell.
-func TmuxCommand(session, dir string) string {
-	command := "exec tmux new-session -A -s " + shell.Quote(session)
-	if dir != "" {
-		command += " -c " + shell.QuoteHome(dir)
-	}
-
-	return command
 }
 
 func expandHome(arg, home string) string {

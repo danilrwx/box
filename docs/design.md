@@ -234,8 +234,10 @@ program, and a connection only looks at them. Then:
   output it kept; a shell's older lines are gone. tmux models the screen, and
   that is the price of being without it.
 
-tmux stays the default: windows, panes, scrollback and a correct redraw come
-with it. The holder is for machines without tmux and for people who run tmux on
+Which multiplexer is the user's choice (`multiplexer`, or `attach` for a command
+of their own), and box needs none: tmux is used where the machine has it, a
+shell where it does not. Windows, panes, scrollback and a correct redraw come
+with a multiplexer. The holder is for machines without tmux and for people who run tmux on
 their own computer and do not want a second one inside it.
 
 ## Images from the client's clipboard

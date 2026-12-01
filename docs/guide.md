@@ -83,7 +83,7 @@ The pod's image needs an SSH server (`openssh-server`) and your public key in
 the user's `authorized_keys`. It does not need a Service, a published port or a
 running sshd: `kubectl exec` carries the connection, and the server is started
 for it alone. Because it is plain SSH from there on, nothing is missing in a
-pod: the agent, tmux, files, secrets.
+pod: the agent, a multiplexer, files, secrets.
 
 ### Containers
 
@@ -174,21 +174,42 @@ needs no rights on the machine it passes.
 
 ## Sessions
 
-`box TARGET` attaches to the tmux session `work` on the machine and creates it
-the first time; `box TARGET api` does the same with a session called `api`.
+`box TARGET` opens the session `work` on the machine and creates it the first
+time; `box TARGET api` does the same with a session called `api`. What holds the
+session, so that it outlives the connection, is a multiplexer on the machine:
 
 ```yaml
 targets:
-  server:
+  server:                # nothing said: tmux if the machine has it, else a shell
+
+  other:
+    multiplexer: zellij  # or tmux, herdr, none
     session: main        # instead of "work"
-    dir: ~/w             # where a new session starts
-    tmux: false          # a plain login shell instead
+    dir: ~/w             # where it starts
+
+  mine:
+    attach: screen -xRR {session}   # a command of your own
 ```
 
-Leave with tmux's own detach, `Ctrl-b d`: the session stays on the machine and
-the next `box` shows it again. If nothing answers, `Enter ~ .` makes ssh itself
-let go. With `tmux: false` nothing holds the shell, and leaving ends what ran in
-it.
+| `multiplexer` | What runs on the machine |
+|---|---|
+| left out | `tmux new-session -A -s NAME` where tmux is installed, a login shell where it is not |
+| `tmux` | `tmux new-session -A -s NAME` |
+| `zellij` | `zellij attach --create NAME` |
+| `herdr` | `herdr`; it keeps one session of its own, so there are no names |
+| `none` | a login shell |
+
+`attach` is for anything else: the command is run as it is, with `{session}`
+replaced by the session's name. Without `{session}` in it there are no names to
+give.
+
+Leave the way the multiplexer detaches, `Ctrl-b d` in tmux: the session stays
+on the machine and the next `box` shows it again. If nothing answers, `Enter ~
+.` makes ssh itself let go. With a plain shell nothing holds the session, and
+leaving ends what ran in it.
+
+Everything else box does, the clipboard, screenshots, files, secrets, does not
+depend on which of these you use.
 
 `start` and `stop` are shell commands on your computer for `box up` and `box
 down`. `start` also runs before every connection, so it must be safe to repeat.
@@ -208,10 +229,10 @@ else passes through byte for byte.
 - Where your computer has no clipboard, requests are left in the stream for the
   terminal.
 
-Nothing is installed on the machine for this. One thing is needed there: inside
-tmux, a program's copy request reaches the terminal only with `set -s
-set-clipboard on` in the machine's `tmux.conf`. tmux's own copy mode works
-without it.
+Nothing is installed on the machine for this. One thing is needed there: a
+multiplexer has to let a program's copy request through to the terminal. In
+tmux that is `set -s set-clipboard on` in the machine's `tmux.conf`; tmux's own
+copy mode works without it.
 
 ## Screenshots
 
@@ -229,7 +250,7 @@ is open they ask your computer instead.
 
 The machine needs `bash` 4 or newer (any Linux has it; the bash 3 of macOS is
 too old), and `~/.local/bin` on the PATH, where Debian and Ubuntu put it once
-the directory exists. A tmux pane opened before that
+the directory exists. A pane opened before that
 directory existed has to be opened again.
 
 ## Files kept in step
@@ -309,7 +330,8 @@ signatures while you are connected; an agent that confirms every use
 | `vm`, `namespace`, `context` | the virtual machine for `d8` |
 | `via` | another target to go through |
 | `sudo`, `sudo_password` | on a target used in `via`: run the command there as root; the command here that prints the password |
-| `session`, `dir`, `tmux` | the tmux session (`work`), where it starts, and `false` for a login shell |
+| `multiplexer`, `attach` | what holds the session: `tmux`, `zellij`, `herdr`, `none`, or a command of your own |
+| `session`, `dir` | the session's name (`work`) and where it starts |
 | `agent` | `true` forwards the SSH agent, `false` forbids it |
 | `images` | `false` to keep box's `xclip` and `wl-paste` off the machine |
 | `sync` | files kept the same on the machine |

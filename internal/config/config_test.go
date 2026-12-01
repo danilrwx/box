@@ -47,7 +47,7 @@ targets:
     namespace: team
     user: cloud
     agent: false
-    tmux: false
+    multiplexer: none
 `
 
 func TestMachine(t *testing.T) {
@@ -59,20 +59,20 @@ func TestMachine(t *testing.T) {
 	want := map[string]config.Machine{
 		"vm": {
 			Name: "vm", Type: "lima", Images: true, Label: "Lima instance default", Destination: "lima-default",
-			SSHArgs: []string{"-F", "~/.lima/default/ssh.config"},
-			Start:   "limactl list --format '{{.Status}}' default | grep -qx Running || limactl start default",
-			Stop:    "limactl stop default",
-			Session: "work", Dir: "~/w",
+			SSHArgs:     []string{"-F", "~/.lima/default/ssh.config"},
+			Start:       "limactl list --format '{{.Status}}' default | grep -qx Running || limactl start default",
+			Stop:        "limactl stop default",
+			Multiplexer: "auto", Session: "work", Dir: "~/w",
 		},
-		"server": {Name: "server", Type: "ssh", Images: true, Label: "host server", Destination: "server", Multiplex: true, Session: "work"},
+		"server": {Name: "server", Type: "ssh", Images: true, Label: "host server", Destination: "server", Multiplex: true, Multiplexer: "auto", Session: "work"},
 		"build": {
 			Name: "build", Type: "ssh", Images: true, Label: "host build.example.com", Destination: "dev@build.example.com", Multiplex: true,
-			SSHArgs: []string{"-J", "jump", "-A"}, Start: "wake build", Session: "main",
+			SSHArgs: []string{"-J", "jump", "-A"}, Start: "wake build", Multiplexer: "auto", Session: "main",
 		},
 		"cluster": {
 			Name: "cluster", Type: "d8", Images: true, Label: "VM dev in namespace team", Destination: "cloud@dev.team", Multiplex: true,
 			Reach:   "d8 v port-forward --stdio=true %h %p",
-			SSHArgs: []string{"-o", "ProxyCommand=d8 v port-forward --stdio=true %h %p", "-a"},
+			SSHArgs: []string{"-o", "ProxyCommand=d8 v port-forward --stdio=true %h %p", "-a"}, Multiplexer: "none",
 		},
 	}
 
@@ -366,7 +366,10 @@ func TestParseRefuses(t *testing.T) {
 		{"lima with a host", "targets: {a: {type: lima, host: x}}", "instance only"},
 		{"ssh with an instance", "targets: {a: {instance: x}}", "belong to other types"},
 		{"a session with spaces", "targets: {a: {session: a b}}", "session"},
-		{"a session without tmux", "targets: {a: {tmux: false, session: a}}", "needs tmux"},
+		{"a session where nothing holds one", "targets: {a: {multiplexer: none, session: a}}", "no sessions to name"},
+		{"a multiplexer box does not know", "targets: {a: {multiplexer: screen}}", "or attach for another"},
+		{"a multiplexer and a command of one's own", "targets: {a: {multiplexer: tmux, attach: zellij}}", "give one of them"},
+		{"the old word for multiplexer", "targets: {a: {tmux: false}}", `unknown key "tmux": it is called "multiplexer" now`},
 		{"sync outside the home", "targets: {a: {sync: [/etc/passwd]}}", "under the home"},
 		{"sync climbing out", "targets: {a: {sync: [~/../x]}}", "under the home"},
 		{"sync of the home itself", "targets: {a: {sync: [~/]}}", "under the home"},

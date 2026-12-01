@@ -50,9 +50,13 @@ type Machine struct {
 	Start string
 	Stop  string
 
-	// Session is the tmux session to attach to, or empty for a login shell.
-	Session string
-	Dir     string
+	// Multiplexer is what holds the session: Auto, "tmux", "zellij", "herdr",
+	// None, or Custom with its command in Attach. Session is the name a bare
+	// "box TARGET" uses, empty where sessions have no names.
+	Multiplexer string
+	Attach      string
+	Session     string
+	Dir         string
 
 	// Images says programs on the machine may ask for the clipboard's image.
 	Images bool
@@ -514,11 +518,24 @@ func (t Target) finish(m Machine) (Machine, error) {
 		m.Stop = t.Stop
 	}
 
-	tmux := t.Tmux == nil || *t.Tmux
 	m.Dir = t.Dir
 	m.Images = t.Images == nil || *t.Images
 
-	if tmux {
+	switch {
+	case t.Attach != "" && t.Multiplexer != "":
+		return Machine{}, errors.New("attach is a command of your own; multiplexer names a known one: give one of them")
+	case t.Attach != "":
+		m.Multiplexer, m.Attach = Custom, t.Attach
+	case t.Multiplexer == "":
+		m.Multiplexer = Auto
+	case slices.Contains([]string{"tmux", "zellij", "herdr", None}, t.Multiplexer):
+		m.Multiplexer = t.Multiplexer
+	default:
+		return Machine{}, fmt.Errorf(`multiplexer %q: use "tmux", "zellij", "herdr" or "none", or attach for another`, t.Multiplexer)
+	}
+
+	// Where sessions have names, a bare "box TARGET" needs one.
+	if m.Named() {
 		m.Session = t.Session
 		if m.Session == "" {
 			m.Session = "work"
@@ -528,7 +545,7 @@ func (t Target) finish(m Machine) (Machine, error) {
 			return Machine{}, fmt.Errorf("session %q: letters, digits, - and _", m.Session)
 		}
 	} else if t.Session != "" {
-		return Machine{}, errors.New("session needs tmux")
+		return Machine{}, fmt.Errorf("session: with %s there are no sessions to name", m.Multiplexer)
 	}
 
 	return m, nil
@@ -542,6 +559,26 @@ func underHome(key, path string) (string, error) {
 	}
 
 	return rel, nil
+}
+
+// What a Machine's Multiplexer may be besides a name.
+const (
+	Auto   = "auto"   // tmux if the machine has it, otherwise a shell
+	None   = "none"   // a login shell
+	Custom = "custom" // the command in Attach
+)
+
+// Named reports whether sessions have names here: "box TARGET api" makes sense.
+// A shell has no sessions, and herdr keeps one of its own.
+func (m Machine) Named() bool {
+	switch m.Multiplexer {
+	case None, "herdr":
+		return false
+	case Custom:
+		return strings.Contains(m.Attach, "{session}")
+	default:
+		return true
+	}
 }
 
 // ValidSession reports whether name can be a tmux session name here.
