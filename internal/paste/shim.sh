@@ -25,25 +25,20 @@ real() {
 # A session of box is open and its end here is alive.
 alive() { [ -p "$run/req" ] && kill -0 "$(cat "$run/pid" 2>/dev/null)" 2>/dev/null; }
 
-# ask REQUEST FILE: one question at a time; the answer goes to FILE. Whoever
-# asks holds the lock and says who it is, so that one killed in the middle (a
-# program that would not wait) does not hold up the next for ever.
+# ask REQUEST FILE: one question at a time; the answer goes to FILE. A lock
+# whose holder was killed after asking is removed by the far end of the pipes,
+# which notices that nobody takes the answer. We never take a lock from another
+# ourselves: there is no telling a dead holder from the one that came after it.
 ask() {
   tries=0
   until mkdir "$run/lock" 2>/dev/null; do
-    holder=$(cat "$run/lock/pid" 2>/dev/null) || holder=
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-      rm -rf "$run/lock"
-      continue
-    fi
     tries=$((tries + 1))
     [ "$tries" -lt 300 ] || return 1
     sleep 0.1
   done
-  echo $$ > "$run/lock/pid"
   printf '%s\n' "$1" > "$run/req"
   cat "$run/resp" > "$2"
-  rm -rf "$run/lock"
+  rmdir "$run/lock"
 }
 
 # What is asked of us: mode is in (copy) or out (paste), type is what to paste.

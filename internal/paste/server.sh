@@ -55,7 +55,9 @@ while :; do
     # All of it off the connection first, so a shim that gave up cannot leave
     # half an image in the way of the next answer.
     head -c "$size" > "$dir/body"
-    timeout 10 sh -c 'cat "$1" > "$2"' sh "$dir/body" "$dir/resp" || true
+    # Nobody takes it: whoever asked was killed, and its lock would shut out
+    # everyone after it.
+    timeout 5 sh -c 'cat "$1" > "$2"' sh "$dir/body" "$dir/resp" || rmdir "$dir/lock" 2>/dev/null || true
     last=$SECONDS
     continue
   fi

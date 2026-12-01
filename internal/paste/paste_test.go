@@ -22,7 +22,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -213,36 +212,38 @@ func TestQuestionsDoNotMix(t *testing.T) {
 }
 
 // A program gives up on a slow answer and kills the tool it called. The lock
-// that tool held must not shut out everyone after it.
-func TestALockLeftByTheDeadIsTaken(t *testing.T) {
+// that tool held must not shut out everyone after it: the machine's end sees
+// that nobody takes the answer and clears it.
+func TestALockLeftByTheDeadIsCleared(t *testing.T) {
 	m := start(t, 30*time.Second, time.Hour)
 	m.clipboard.set(image)
 
-	// A process that has certainly ended.
-	gone := exec.Command("true")
-	if err := gone.Run(); err != nil {
+	clip := filepath.Join(m.run, "box", "clip")
+	if err := os.Mkdir(filepath.Join(clip, "lock"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
-	lock := filepath.Join(m.run, "box", "clip", "lock")
-	if err := os.Mkdir(lock, 0o700); err != nil {
+	// The killed tool had asked, and is not there to read the answer.
+	req, err := os.OpenFile(filepath.Join(clip, "req"), os.O_WRONLY, 0)
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	pid := []byte(strconv.Itoa(gone.Process.Pid) + "\n")
-	if err := os.WriteFile(filepath.Join(lock, "pid"), pid, 0o600); err != nil {
+	if _, err := req.WriteString("get image/png\n"); err != nil {
 		t.Fatal(err)
 	}
+
+	_ = req.Close()
 
 	began := time.Now()
 
 	got, err := m.call("", "xclip", "-o", "-t", "image/png")
 	if err != nil || !bytes.Equal(got, image) {
-		t.Fatalf("behind a dead lock: %d bytes, %v", len(got), err)
+		t.Fatalf("after a dead holder: %d bytes, %v", len(got), err)
 	}
 
-	if waited := time.Since(began); waited > 5*time.Second {
-		t.Errorf("waited %v for a lock nobody held", waited)
+	if waited := time.Since(began); waited > 15*time.Second {
+		t.Errorf("waited %v behind a lock nobody held", waited)
 	}
 }
 
