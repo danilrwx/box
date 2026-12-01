@@ -243,10 +243,16 @@ their own computer and do not want a second one inside it.
 A program on the machine that wants an image from the clipboard runs `xclip` or
 `wl-paste` (how Claude Code does it is under Verified). box puts one shell
 script under both names into `~/.local/bin` on the machine. While a session is
-open, a second ssh runs the machine's end of a channel: two named pipes in the
+open, a second ssh runs the machine's end of a channel: a named pipe in the
 runtime directory and a loop that carries a question to box and the answer
-back. The script asks through the pipes; without a live session it hands over
-to the real tool. All of it is shell, so nothing has to be installed.
+back. The script writes its question with its own process number and waits for
+a file of that number; without a live session it hands over to the real tool.
+All of it is shell, so nothing has to be installed.
+
+The answers were first read from a second pipe under a lock. That mixed them up
+when several programs asked at once on a fast machine, and a program killed
+while it held the lock shut out everyone after it. A file per asker shares
+nothing, so there is nothing to mix up and nothing to hold.
 
 Why `~/.local/bin` and not a directory of our own put on the session's PATH:
 tmux starts a login shell in every pane, and a login shell's profile sets the

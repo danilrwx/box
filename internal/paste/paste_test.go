@@ -70,16 +70,16 @@ func start(t *testing.T, idle, beat time.Duration) *machine {
 
 	m := &machine{t: t, home: t.TempDir(), run: t.TempDir(), clipboard: &clipboard{}, gone: make(chan struct{})}
 
-	// The machine's end writes down every step it takes; a failed test shows the
-	// end of that, the only way to see what happened on someone else's computer.
-	trace, err := os.Create(filepath.Join(t.TempDir(), "trace"))
+	// What the machine's end complains of is kept and shown when a test fails.
+	// It runs as it does for real, untraced: tracing slowed it enough to hide a
+	// race once.
+	trace, err := os.Create(filepath.Join(t.TempDir(), "complaints"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command("bash", "-xc", paste.Server(idle))
-
-	cmd.Env = append(m.env(), `PS4=+ ${EPOCHREALTIME} `)
+	cmd := exec.Command("bash", "-c", paste.Server(idle))
+	cmd.Env = m.env()
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -107,7 +107,7 @@ func start(t *testing.T, idle, beat time.Duration) *machine {
 		steps, _ := os.ReadFile(trace.Name())
 
 		lines := strings.Split(strings.TrimSpace(string(steps)), "\n")
-		t.Logf("the machine's end, its last steps:\n%s", strings.Join(lines[max(0, len(lines)-120):], "\n"))
+		t.Logf("the machine's end said:\n%s", strings.Join(lines[max(0, len(lines)-120):], "\n"))
 	})
 
 	questions := bufio.NewReader(stdout)
@@ -217,7 +217,7 @@ func TestQuestionsDoNotMix(t *testing.T) {
 
 	var wg sync.WaitGroup
 
-	for range 6 {
+	for range 16 {
 		wg.Go(func() {
 			if got, err := m.call("", "xclip", "-selection", "clipboard", "-o", "-t", "image/png"); err != nil || !bytes.Equal(got, image) {
 				t.Errorf("one of several got %d bytes of %d, %v", len(got), len(image), err)
@@ -232,25 +232,21 @@ func TestQuestionsDoNotMix(t *testing.T) {
 	wg.Wait()
 }
 
-// A program gives up on a slow answer and kills the tool it called. The lock
-// that tool held must not shut out everyone after it: the machine's end sees
-// that nobody takes the answer and clears it.
-func TestALockLeftByTheDeadIsCleared(t *testing.T) {
+// A program gives up on a slow answer and kills the tool it called. The answer
+// to its question arrives for nobody, and must be in nobody's way.
+func TestAQuestionNobodyWaitsForIsHarmless(t *testing.T) {
 	m := start(t, 30*time.Second, time.Hour)
 	m.clipboard.set(image)
 
 	clip := filepath.Join(m.run, "box", "clip")
-	if err := os.Mkdir(filepath.Join(clip, "lock"), 0o700); err != nil {
-		t.Fatal(err)
-	}
 
-	// The killed tool had asked, and is not there to read the answer.
 	req, err := os.OpenFile(filepath.Join(clip, "req"), os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := req.WriteString("get image/png\n"); err != nil {
+	// Asked by a process that is gone, and by something that is no process.
+	if _, err := req.WriteString("999999 get image/png\nnot-a-number types\n\n"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -260,11 +256,11 @@ func TestALockLeftByTheDeadIsCleared(t *testing.T) {
 
 	got, err := m.call("", "xclip", "-o", "-t", "image/png")
 	if err != nil || !bytes.Equal(got, image) {
-		t.Fatalf("after a dead holder: %d bytes, %v", len(got), err)
+		t.Fatalf("after an abandoned question: %d bytes, %v", len(got), err)
 	}
 
-	if waited := time.Since(began); waited > 15*time.Second {
-		t.Errorf("waited %v behind a lock nobody held", waited)
+	if waited := time.Since(began); waited > 5*time.Second {
+		t.Errorf("waited %v behind a question nobody was waiting for", waited)
 	}
 }
 

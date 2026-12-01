@@ -1,6 +1,6 @@
 # The machine's end of the image channel, run by box over ssh for as long as a
-# session is open. It keeps a pair of pipes: a shim writes a question into one
-# and reads the answer from the other, and we carry both to box and back.
+# session is open. A shim writes "ID QUESTION" into a pipe and waits for a file
+# called reply.ID; we carry the question to box and the answer back.
 # Standard output takes questions to box; standard input brings "SIZE\n" and
 # that many bytes back, and an empty line now and then to say box is alive.
 set -eu
@@ -25,7 +25,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkfifo "$dir/req" "$dir/resp"
+mkfifo "$dir/req"
 echo $$ > "$dir/pid"
 ln -sfn "$dir" "$run/clip"
 
@@ -47,17 +47,16 @@ echo ready
 idle=@IDLE@
 last=$SECONDS
 while :; do
-  if IFS= read -r -t 2 question <&3; then
-    printf '%s\n' "$question"
+  if IFS= read -r -t 2 asked <&3; then
+    id=${asked%% *}
+    case $id in ''|*[!0-9]*) continue ;; esac
+    printf '%s\n' "${asked#* }"
     size=
     while IFS= read -r size; do [ -z "$size" ] || break; done
     [ -n "$size" ] || exit 0
-    # All of it off the connection first, so a shim that gave up cannot leave
-    # half an image in the way of the next answer.
-    head -c "$size" > "$dir/body"
-    # Nobody takes it: whoever asked was killed, and its lock would shut out
-    # everyone after it.
-    timeout 5 sh -c 'cat "$1" > "$2"' sh "$dir/body" "$dir/resp" || rmdir "$dir/lock" 2>/dev/null || true
+    # Whole or not at all: the shim takes the file the moment it has its name.
+    head -c "$size" > "$dir/reply.$id.new"
+    mv "$dir/reply.$id.new" "$dir/reply.$id"
     last=$SECONDS
     continue
   fi
