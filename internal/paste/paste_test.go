@@ -70,8 +70,16 @@ func start(t *testing.T, idle, beat time.Duration) *machine {
 
 	m := &machine{t: t, home: t.TempDir(), run: t.TempDir(), clipboard: &clipboard{}, gone: make(chan struct{})}
 
-	cmd := exec.Command("bash", "-c", paste.Server(idle))
-	cmd.Env = m.env()
+	// The machine's end writes down every step it takes; a failed test shows the
+	// end of that, the only way to see what happened on someone else's computer.
+	trace, err := os.Create(filepath.Join(t.TempDir(), "trace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", "-xc", paste.Server(idle))
+
+	cmd.Env = append(m.env(), `PS4=+ ${EPOCHREALTIME} `)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -83,11 +91,24 @@ func start(t *testing.T, idle, beat time.Duration) *machine {
 		t.Fatal(err)
 	}
 
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = trace
 
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Cleanup(func() {
+		_ = trace.Close()
+
+		if !t.Failed() {
+			return
+		}
+
+		steps, _ := os.ReadFile(trace.Name())
+
+		lines := strings.Split(strings.TrimSpace(string(steps)), "\n")
+		t.Logf("the machine's end, its last steps:\n%s", strings.Join(lines[max(0, len(lines)-120):], "\n"))
+	})
 
 	questions := bufio.NewReader(stdout)
 	if line, err := questions.ReadString('\n'); err != nil || line != "ready\n" {
