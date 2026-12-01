@@ -159,7 +159,7 @@ func Parse(text string) (*File, error) {
 	decoder.KnownFields(true)
 
 	if err := decoder.Decode(&file); err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+		return nil, plain(err)
 	}
 
 	if err := file.check(); err != nil {
@@ -278,3 +278,39 @@ func decodeKnown(node *yaml.Node, out any) error {
 
 	return nil
 }
+
+// renamed are keys that had another name once, and what they are called now.
+var renamed = map[string]string{"preset": "type"}
+
+var unknownFieldRE = regexp.MustCompile(`field (\S+) not found in type \S+`)
+
+// plain says a decoding error in the words of the file, not of the program
+// that reads it: a key, not a field of a Go type.
+func plain(err error) error {
+	text := unknownFieldRE.ReplaceAllStringFunc(err.Error(), func(match string) string {
+		key := unknownFieldRE.FindStringSubmatch(match)[1]
+		if now, ok := renamed[key]; ok {
+			return fmt.Sprintf("unknown key %q: it is called %q now", key, now)
+		}
+
+		return fmt.Sprintf("unknown key %q", key)
+	})
+
+	text = wrongKindRE.ReplaceAllStringFunc(text, func(match string) string {
+		kind := wrongKindRE.FindStringSubmatch(match)[1]
+		if name, ok := kinds[kind]; ok {
+			return name + " does not belong here"
+		}
+
+		return "this value does not belong here"
+	})
+
+	return errors.New(strings.TrimPrefix(text, "yaml: unmarshal errors:\n  "))
+}
+
+var (
+	wrongKindRE = regexp.MustCompile("cannot unmarshal !!(\\w+)(?: `[^`]*`)? into \\S+")
+	kinds       = map[string]string{
+		"seq": "a list", "map": "a mapping", "str": "a string", "int": "a number", "bool": "true or false",
+	}
+)

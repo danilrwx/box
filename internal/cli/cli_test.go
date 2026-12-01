@@ -260,7 +260,7 @@ func TestRefusals(t *testing.T) {
 		args          []string
 		problem       string
 	}{
-		{"a broken configuration", "targets: {a: {hots: 1}}", []string{"a"}, "field hots not found"},
+		{"a broken configuration", "targets: {a: {hots: 1}}", []string{"a"}, `unknown key "hots"`},
 		{"a session where there is no tmux", targets, []string{"plain", "api"}, "tmux: false"},
 		{"a session name for the shell to chew on", targets, []string{"server", "a;b"}, "session"},
 		{"an option box does not have", targets, []string{"-oProxyCommand=x"}, "flag provided but not defined"},

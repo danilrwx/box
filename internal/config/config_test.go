@@ -356,7 +356,7 @@ func TestParseRefuses(t *testing.T) {
 	tests := []struct {
 		name, text, problem string
 	}{
-		{"a misspelt key", "targets: {a: {hots: x}}", "field hots not found"},
+		{"a misspelt key", "targets: {a: {hots: x}}", `line 1: unknown key "hots"`},
 		{"a command as a name", "targets: {ls: }", "box command"},
 		{"an odd name", "targets: {My Box: }", "lower-case"},
 		{"an unknown preset", "targets: {a: {type: vbox}}", `type "vbox"`},
@@ -372,14 +372,14 @@ func TestParseRefuses(t *testing.T) {
 		{"sync of the home itself", "targets: {a: {sync: [~/]}}", "under the home"},
 		{"sync to a place outside the home", "targets: {a: {sync: [{from: ~/x, to: /etc/x}]}}", "under the home"},
 		{"sync entry that is a list", "targets: {a: {sync: [[~/a, ~/b]]}}", "yaml"},
-		{"sync entry in the old spelling", "targets: {a: {sync: [{~/a: ~/b}]}}", "not found"},
+		{"sync entry in the old spelling", "targets: {a: {sync: [{~/a: ~/b}]}}", "unknown key"},
 		{"sync entry with only a destination", "targets: {a: {sync: [{to: ~/b}]}}", `"from"`},
-		{"sync entry with a misspelt field", "targets: {a: {sync: [{from: ~/a, too: ~/b}]}}", "field too not found"},
-		{"the old word for type", "targets: {a: {preset: lima}}", "field preset not found"},
+		{"sync entry with a misspelt field", "targets: {a: {sync: [{from: ~/a, too: ~/b}]}}", `unknown key "too"`},
+		{"the old word for type", "targets: {a: {preset: lima}}", `unknown key "preset": it is called "type" now`},
 		{"a secret outside the home", "targets: {a: {secrets: [{path: /etc/x, command: pass show x}]}}", "under the home"},
 		{"a secret with no command", "targets: {a: {secrets: [{path: ~/.netrc}]}}", "no command"},
 		{"a secret listed twice", "targets: {a: {secrets: [{path: ~/.netrc, command: a}, {path: ~/.netrc, command: b}]}}", "listed twice"},
-		{"a secret with a misspelt field", "targets: {a: {secrets: [{path: ~/.netrc, cmd: a}]}}", "field cmd not found"},
+		{"a secret with a misspelt field", "targets: {a: {secrets: [{path: ~/.netrc, cmd: a}]}}", `unknown key "cmd"`},
 		{"a file both synced and secret", "targets: {a: {sync: [~/.netrc], secrets: [{path: ~/.netrc, command: pass show x}]}}", "both in sync and in secrets"},
 		{"via nowhere", "targets: {a: {via: b}}", "no such target"},
 		{"via a chain", "targets: {a: {via: b}, b: {via: c}, c: }", "not a chain"},
@@ -392,7 +392,8 @@ func TestParseRefuses(t *testing.T) {
 		{"a pod name that would break the command", "targets: {a: {type: k8s, pod: 'a; b'}}", "needs pod"},
 		{"a namespace that would break the command", "targets: {a: {type: k8s, pod: p, namespace: 'n; rm'}}", "not a name kubectl would take"},
 		{"broken YAML", "targets: {a: ", "yaml"},
-		{"a list where targets go", "targets: [a, b]", "yaml"},
+		{"a list where targets go", "targets: [a, b]", "line 1: a list does not belong here"},
+		{"a word where a list goes", "targets: {a: {sync: yes}}", "does not belong here"},
 	}
 
 	for _, tt := range tests {
