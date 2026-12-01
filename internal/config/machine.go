@@ -101,7 +101,7 @@ const (
 func (f *File) via(m *Machine, target Target) error {
 	through, ok := f.Targets[target.Via]
 	if !ok {
-		return fmt.Errorf("via = %q: there is no such target", target.Via)
+		return fmt.Errorf("via: %q: there is no such target", target.Via)
 	}
 
 	if through.Via != "" {

@@ -49,7 +49,7 @@ things working.
 - **It is still your ssh.** `box` runs the system `ssh`: your `~/.ssh/config`,
   jump hosts, agent and hardware keys work as they always did.
 - **Any machine.** A host, a Lima VM that is started when you ask for it, a VM in
-  Deckhouse Virtualization. Another kind is three lines of configuration.
+  Deckhouse Virtualization. Another kind is three lines of YAML.
 
 ## Quick start
 
@@ -75,28 +75,29 @@ The machine needs `tmux`. The client runs on macOS, Linux and OpenBSD.
 
 ## Targets
 
-Machines you return to get a name in `~/.config/box/config.toml`:
+Machines you return to get a name in `~/.config/box/config.yaml`:
 
-```toml
-default = "vm"
+```yaml
+default: vm
 
-[target.vm]              # a Lima VM on this computer, started if it is not running
-preset = "lima"
-dir = "~/w"
+targets:
+  vm:                    # a Lima VM on this computer, started if it is not running
+    preset: lima
+    dir: ~/w
 
-[target.xeon]            # a host; its name is all ssh needs
+  xeon:                  # a host; its name is all ssh needs
 
-[target.build]
-host = "build.example.com"
-user = "dev"
-agent = true             # forward the SSH agent
-ssh = ["-J", "jump"]     # anything else ssh should hear
+  build:
+    host: build.example.com
+    user: dev
+    agent: true          # forward the SSH agent
+    ssh: ["-J", "jump"]  # anything else ssh should hear
 
-[target.cluster]         # a VM in Deckhouse Virtualization
-preset = "d8"
-vm = "dev"
-namespace = "danil"
-user = "cloud"
+  cluster:               # a VM in Deckhouse Virtualization
+    preset: d8
+    vm: dev
+    namespace: danil
+    user: cloud
 ```
 
 ```console
@@ -133,11 +134,14 @@ certificate that a company tool signs every hour, the list of hosts it writes.
 Installing and registering that tool on every machine is the wrong answer.
 `sync` sends the files instead:
 
-```toml
-[target.vm]
-preset = "lima"
-agent = true
-sync = ["~/.ssh/id_ed25519-cert.pub", "~/.ssh/work_hosts"]
+```yaml
+targets:
+  vm:
+    preset: lima
+    agent: true
+    sync:
+      - ~/.ssh/id_ed25519-cert.pub
+      - ~/.ssh/work_hosts
 ```
 
 They are copied to the same path under the home on the machine when a session
@@ -151,10 +155,12 @@ A token that a program insists on reading from a file should not stay on the
 machine after you leave. `secrets` names the file there and the command here
 that prints it, your password manager:
 
-```toml
-[target.vm.secrets]
-"~/.netrc" = "pass show work/netrc"
-"~/.config/gh/token" = "gopass show -o gh/token"
+```yaml
+targets:
+  vm:
+    secrets:
+      ~/.netrc: pass show work/netrc
+      ~/.config/gh/token: gopass show -o gh/token
 ```
 
 When a session opens, box runs the commands on your computer (the store asks
@@ -172,16 +178,17 @@ A VM in a cluster needs the `d8` binary and a kubeconfig to be reached (`d8`
 talks to the cluster itself; `kubectl` is not needed). They do not have to live
 on your laptop. With `via`, the command runs on a machine that already has them:
 
-```toml
-[target.vm]
-preset = "lima"
+```yaml
+targets:
+  vm:
+    preset: lima
 
-[target.cluster]
-preset = "d8"
-vm = "dev"
-namespace = "danil"
-user = "cloud"
-via = "vm"               # d8 and the kubeconfig stay in the VM
+  cluster:
+    preset: d8
+    vm: dev
+    namespace: danil
+    user: cloud
+    via: vm              # d8 and the kubeconfig stay in the VM
 ```
 
 `box cluster` brings the VM up, and ssh reaches the cluster VM through it. The
