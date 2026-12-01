@@ -112,6 +112,31 @@ func proxy(argv []string, password string, in io.Reader, out, complaints io.Writ
 	}
 }
 
+// terminal is where a ProxyCommand can still say what went wrong. ssh sends the
+// standard error of a ProxyCommand to /dev/null when it keeps the connection
+// (ControlPersist), so a refused password or a missing tool on the way would
+// show as nothing but "Connection closed". The terminal itself is still there.
+func terminal() io.Writer {
+	if tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0); err == nil {
+		return prefixed{tty}
+	}
+
+	return os.Stderr
+}
+
+// prefixed marks lines that come from the machine in the middle. They arrive on
+// a terminal in raw mode, where a line feed alone does not return the carriage.
+type prefixed struct{ w io.Writer }
+
+func (p prefixed) Write(text []byte) (int, error) {
+	shown := bytes.ReplaceAll(text, []byte("\n"), []byte("\r\n"))
+	if _, err := p.w.Write(append([]byte("box: on the way: "), shown...)); err != nil {
+		return 0, err
+	}
+
+	return len(text), nil
+}
+
 // password reads a line from the terminal without showing it.
 func password(prompt string) ([]byte, error) {
 	fmt.Fprint(os.Stderr, prompt)
