@@ -300,6 +300,50 @@ func TestTheUsersOwnToolIsLeftAlone(t *testing.T) {
 	}
 }
 
+// A second copy of the script further along the PATH is not the real program:
+// taking it for one, the two would call each other for ever. (It happened: the
+// computer running these tests had box's own scripts in its ~/.local/bin.)
+func TestAnotherCopyIsNotTheRealProgram(t *testing.T) {
+	m := start(t, 30*time.Second, time.Hour)
+
+	ours, err := os.ReadFile(filepath.Join(m.home, paste.Bin, "xclip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	realDir := filepath.Join(m.home, "real")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(realDir, "xclip"), ours, 0o755); err != nil { //nolint:gosec // a script must be executable
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+
+	go func() {
+		// Only our two copies on the PATH: nothing real to find.
+		cmd := exec.Command(filepath.Join(m.home, paste.Bin, "xclip"), "-o")
+		cmd.Env = []string{
+			"HOME=" + m.home, "XDG_RUNTIME_DIR=" + m.run,
+			"PATH=" + filepath.Join(m.home, paste.Bin) + ":" + realDir + ":/usr/bin:/bin",
+		}
+
+		_, err := cmd.Output()
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("text was given by a copy of the script")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("two copies of the script are calling each other")
+	}
+}
+
 // A link that died says nothing; the machine's end must not wait for ever.
 func TestTheChannelEndsWhenBoxIsSilent(t *testing.T) {
 	m := start(t, time.Second, time.Hour)

@@ -7,13 +7,16 @@
 run=${XDG_RUNTIME_DIR:-/dev/shm}/box/clip
 self=${0##*/}
 
-# The next program of our name on the PATH.
+# The real program of our name: the first on the PATH that is not a copy of
+# this script. Two copies in two directories would otherwise call each other
+# for ever.
 real() {
-  here=${0%/*}
   old=$IFS; IFS=:
   for dir in $PATH; do
     IFS=$old
-    if [ "$dir" != "$here" ] && [ -x "$dir/$self" ]; then exec "$dir/$self" "$@"; fi
+    [ -x "$dir/$self" ] || continue
+    if grep -q '^# Put here by box\.' "$dir/$self" 2>/dev/null; then continue; fi
+    exec "$dir/$self" "$@"
   done
   IFS=$old
   exit 1
