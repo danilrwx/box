@@ -130,6 +130,33 @@ func TestFilterPassesWhatIsTooLong(t *testing.T) {
 	}
 }
 
+type counting struct{ writes int }
+
+func (c *counting) Write(p []byte) (int, error) {
+	c.writes++
+
+	return len(p), nil
+}
+
+// A frame full of escape sequences must reach the terminal in one piece, or the
+// terminal draws it half-finished.
+func TestFilterWritesOnceForEachWrite(t *testing.T) {
+	var out counting
+
+	f := osc.NewFilter(&out, func([]byte) bool { return true })
+	frame := strings.Repeat("\x1b[38;5;42mcell\x1b[0m", 500) + request("text", "\a") + "\x1b]0;title\a"
+
+	for range 3 {
+		if _, err := f.Write([]byte(frame)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if out.writes != 3 {
+		t.Errorf("3 frames reached the terminal in %d writes", out.writes)
+	}
+}
+
 type failing struct{}
 
 func (failing) Write([]byte) (int, error) { return 0, errors.New("terminal is gone") }
