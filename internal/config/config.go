@@ -58,6 +58,16 @@ type Target struct {
 	VM        string `toml:"vm"`
 	Namespace string `toml:"namespace"`
 
+	// Via names another target to go through: what reaches this machine (a jump,
+	// or the d8 command) runs there, not on this computer.
+	Via string `toml:"via"`
+
+	// Sync are files under this computer's home that box keeps the same on the
+	// machine, at the same path under the home there: when a session opens and
+	// whenever one changes while it is open. For what is made here and needed
+	// there: a signed SSH certificate, a list of hosts.
+	Sync []string `toml:"sync"`
+
 	// SSH are extra arguments for ssh, before the host.
 	SSH []string `toml:"ssh"`
 

@@ -113,6 +113,79 @@ func TestAHostNeedsNoConfiguration(t *testing.T) {
 	}
 }
 
+// With via, what reaches the machine runs on another target: this computer
+// keeps only ssh.
+func TestVia(t *testing.T) {
+	file, err := config.Parse(`
+[target.vm]
+preset = "lima"
+
+[target.jump]
+host = "jump.example.com"
+
+[target.cluster]
+preset = "d8"
+vm = "dev"
+namespace = "danil"
+user = "cloud"
+agent = true
+via = "vm"
+
+[target.inner]
+host = "10.0.0.5"
+via = "jump"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cluster, err := file.Machine("cluster")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantArgs := []string{
+		"-o", `ProxyCommand='ssh' '-F' "$HOME"/'.lima/default/ssh.config' 'lima-default' 'd8 v port-forward --stdio=true %h %p'`,
+		"-A",
+	}
+	if !reflect.DeepEqual(cluster.SSHArgs, wantArgs) || cluster.Destination != "cloud@dev.danil" {
+		t.Errorf("cluster: %q %q", cluster.Destination, cluster.SSHArgs)
+	}
+
+	// The VM in the middle is brought up before anything goes through it.
+	if !strings.HasPrefix(cluster.Start, "limactl list") {
+		t.Errorf("cluster starts with %q", cluster.Start)
+	}
+
+	inner, err := file.Machine("inner")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantArgs = []string{
+		"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-%%C' '-o' 'ControlPersist=10m' 'jump.example.com' -W %h:%p`,
+	}
+	if !reflect.DeepEqual(inner.SSHArgs, wantArgs) || inner.Start != "" {
+		t.Errorf("inner: %q, start %q", inner.SSHArgs, inner.Start)
+	}
+}
+
+func TestSync(t *testing.T) {
+	file, err := config.Parse("[target.a]\nsync = ['~/.ssh/flint_config', '~/.ssh/id_ed25519-cert.pub']")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	machine, err := file.Machine("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []string{".ssh/flint_config", ".ssh/id_ed25519-cert.pub"}; !reflect.DeepEqual(machine.Sync, want) {
+		t.Errorf("Sync = %q", machine.Sync)
+	}
+}
+
 func TestDefaultName(t *testing.T) {
 	tests := []struct {
 		name, text, want, problem string
@@ -157,6 +230,12 @@ func TestParseRefuses(t *testing.T) {
 		{"ssh with an instance", "[target.a]\ninstance = 'x'", "lima and d8"},
 		{"a session with spaces", "[target.a]\nsession = 'a b'", "session"},
 		{"a session without tmux", "[target.a]\ntmux = false\nsession = 'a'", "need tmux"},
+		{"sync outside the home", "[target.a]\nsync = ['/etc/passwd']", "under the home"},
+		{"sync climbing out", "[target.a]\nsync = ['~/../x']", "under the home"},
+		{"sync of the home itself", "[target.a]\nsync = ['~/']", "under the home"},
+		{"via nowhere", "[target.a]\nvia = 'b'", "no such target"},
+		{"via a chain", "[target.a]\nvia = 'b'\n[target.b]\nvia = 'c'\n[target.c]", "not a chain"},
+		{"via for a local VM", "[target.a]\npreset = 'lima'\nvia = 'b'\n[target.b]", "ssh and d8 presets"},
 		{"broken TOML", "[target.a", "toml"},
 	}
 

@@ -17,11 +17,15 @@ package cli_test
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/danilrwx/box/internal/cli"
 )
@@ -47,6 +51,11 @@ type world struct {
 	ssh      [][]string
 	local    []string
 	copy     func([]byte) bool
+
+	mu     sync.Mutex
+	files  map[string]string // this computer's files, by path
+	pushed []string          // "path on the machine = content", in order
+	during func()            // runs while the session is open
 }
 
 func newWorld(t *testing.T, configuration string) *world {
@@ -72,8 +81,33 @@ func newWorld(t *testing.T, configuration string) *world {
 			w.ssh = append(w.ssh, argv)
 			w.copy = onCopy
 
+			if w.during != nil {
+				w.during()
+			}
+
 			return 0, nil
 		},
+		Push: func(argv []string, content []byte) error {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+
+			command := argv[len(argv)-1]
+			w.pushed = append(w.pushed, command[strings.LastIndex(command, " ")+1:]+" = "+string(content))
+
+			return nil
+		},
+		ReadFile: func(path string) ([]byte, error) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+
+			content, ok := w.files[path]
+			if !ok {
+				return nil, fs.ErrNotExist
+			}
+
+			return []byte(content), nil
+		},
+		SyncEvery: time.Millisecond,
 		Local: func(line string) error {
 			w.local = append(w.local, line)
 
@@ -281,5 +315,57 @@ func TestCompletionOffersTheTargets(t *testing.T) {
 		if !strings.Contains(w.out.String(), want) {
 			t.Errorf("completion has no %q: %q", want, w.out.String())
 		}
+	}
+}
+
+// What is made on this computer and needed on the machine: sent when the
+// session opens, and again when it changes while the session is open.
+func TestSyncKeepsTheFilesInStep(t *testing.T) {
+	w := newWorld(t, "[target.xeon]\nsync = ['~/.ssh/hosts', '~/.ssh/id-cert.pub', '~/.ssh/later']")
+	w.files = map[string]string{"/home/d/.ssh/hosts": "one", "/home/d/.ssh/id-cert.pub": "cert 1"}
+
+	pushed := func() []string {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+
+		return append([]string{}, w.pushed...)
+	}
+
+	w.during = func() {
+		// The session is open with both files already there.
+		if got := pushed(); len(got) != 2 {
+			t.Errorf("before the session: %q", got)
+		}
+
+		// An hour later the certificate is signed again, and a file appears.
+		w.mu.Lock()
+		w.files["/home/d/.ssh/id-cert.pub"] = "cert 2"
+		w.files["/home/d/.ssh/later"] = "new"
+		w.mu.Unlock()
+
+		for range 500 {
+			if len(pushed()) == 4 {
+				break
+			}
+
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	if code := w.app.Run([]string{"xeon"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	got := pushed()
+	sort.Strings(got[2:])
+
+	want := []string{
+		`"$HOME"/'.ssh/hosts' = one`,
+		`"$HOME"/'.ssh/id-cert.pub' = cert 1`,
+		`"$HOME"/'.ssh/id-cert.pub' = cert 2`,
+		`"$HOME"/'.ssh/later' = new`,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("pushed\n got %q\nwant %q", got, want)
 	}
 }

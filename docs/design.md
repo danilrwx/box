@@ -107,9 +107,29 @@ A backend is then a preset that fills these in from a shorter description:
 | `lima` | a VM on this computer, or `on` another host | `limactl` | Lima's own `ssh.config` |
 | `d8` | a VM in Deckhouse Virtualization | `d8 v start`, `d8 v stop` | `ProxyCommand d8 v port-forward --stdio=true VM.NAMESPACE 22` |
 
-`d8` goes through the Kubernetes API, and a port-forward there carries TCP only,
-so such a VM gets the session over a forwarded TCP port rather than over UDP. Its
-speed is that of the API connection, but a reconnect is only a new port-forward.
+`d8` goes through the Kubernetes API. `d8 v port-forward` can carry UDP as well as
+TCP, but both ride the same API connection, so UDP there buys nothing: such a VM
+gets the session over a forwarded TCP port. Its speed is that of the API
+connection, but a reconnect is only a new port-forward.
+
+### What this computer has to have
+
+The aim is a client with nothing on it but `box` and `ssh`. A preset that needs a
+tool breaks that: `d8` needs its binary and a kubeconfig (not `kubectl`: it
+speaks to the API itself), `lima` needs Lima.
+
+`via = "TARGET"` moves the reaching to another target. The line that gets to the
+machine (`ssh -W` for a host, the `d8` command for a cluster VM) is run on that
+target over ssh, as this target's ProxyCommand. The tool and its credentials
+stay on a machine that has them anyway; the machine in the middle is brought up
+first. One hop only: a chain of them is `~/.ssh/config`'s job.
+
+Lima cannot go through `via`: it is what runs the local VM, so it is on this
+computer by definition. A VM under Lima on another host is that host as the
+`via` and the VM's address as an `ssh` target.
+
+Talking to the Kubernetes API from `box` itself would remove `d8` too, at the
+price of the cluster's whole authentication zoo inside our binary. Not planned.
 
 Another hypervisor is one more preset, or no preset at all: three lines in the
 config.
@@ -192,10 +212,25 @@ needed, for as long as the session lives.
 | Git over HTTPS | `git credential` on the machine asks the client |
 | Browser logins | a link opens on the client, its `localhost` port forwarded first (see Features) |
 
+Public things made on the client travel as files: `sync` in a target keeps them
+the same on the machine. The case it was made for is a company access tool that
+signs the SSH key into a certificate every hour and writes the list of hosts: it
+is installed and registered once, on the client, and the machine gets the
+certificate and the list. ssh there pairs the certificate with the private key
+in the forwarded agent. For now the files are sent over ssh while a session is
+open; the daemon will keep them in step without one.
+
 Two things to keep in mind. A variable given to tmux lives in the tmux server
 after we disconnect, so a helper that asks each time is better wherever the tool
 supports one. And whoever is root on the machine can use everything forwarded
 while we are connected: that is why confirmation on the client matters.
+
+Tokens for private module and package hosts belong here too. A `.netrc` is a
+file with the token in it, which is exactly what should not sit on the machine.
+Go can ask a command for credentials instead (`GOAUTH`), and Git a credential
+helper; `box` on the machine can be both, asking the client each time. Until
+then the way without a token is SSH: `insteadOf` from the host's HTTPS address
+to `ssh://git@HOST/`, with the forwarded agent doing the rest.
 
 Still to look at: cloud and Kubernetes credentials (exec plugins that could ask
 the client the same way), a port on the client offered to the machine (a local

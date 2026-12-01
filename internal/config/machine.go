@@ -15,8 +15,13 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
+	"strings"
+
+	"github.com/danilrwx/box/internal/shell"
 )
 
 // Machine is a target with its preset applied: everything needed to reach it.
@@ -38,6 +43,9 @@ type Machine struct {
 	// Session is the tmux session to attach to, or empty for a login shell.
 	Session string
 	Dir     string
+
+	// Sync are paths relative to the home, the same on both sides.
+	Sync []string
 }
 
 var (
@@ -59,11 +67,89 @@ func (f *File) Machine(name string) (Machine, error) {
 	// with nothing but ~/.ssh/config.
 
 	machine, err := target.machine(name)
+	if err == nil && target.Via != "" {
+		err = f.via(&machine, target)
+	}
+
 	if err != nil {
 		return Machine{}, fmt.Errorf("target %q: %w", name, err)
 	}
 
 	return machine, nil
+}
+
+// reach is what gets to the machine from wherever it runs: ssh fills in %h
+// and %p.
+const (
+	reachHost = "-W %h:%p"
+	reachD8   = "d8 v port-forward --stdio=true %h %p"
+)
+
+// via moves the reaching to another target. This computer then needs nothing
+// but ssh: the d8 binary and the cluster credentials stay on that machine.
+func (f *File) via(m *Machine, target Target) error {
+	through, ok := f.Targets[target.Via]
+	if !ok {
+		return fmt.Errorf("via = %q: there is no such target", target.Via)
+	}
+
+	if through.Via != "" {
+		return errors.New("via goes through one target, not a chain")
+	}
+
+	hop, err := through.machine(target.Via)
+	if err != nil {
+		return fmt.Errorf("via %q: %w", target.Via, err)
+	}
+
+	var remote string
+
+	switch m.Preset {
+	case "ssh":
+		remote = reachHost
+	case "d8":
+		remote = shell.Quote(reachD8)
+	default:
+		return fmt.Errorf("via is for the ssh and d8 presets, not %q", m.Preset)
+	}
+
+	words := []string{"ssh"}
+
+	if hop.Multiplex {
+		// %%C: this line is a ProxyCommand, where ssh reads % itself first.
+		words = append(words, "-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/box-%%C", "-o", "ControlPersist=10m")
+	}
+
+	words = append(words, hop.SSHArgs...)
+	words = append(words, hop.Destination)
+
+	proxy := "ProxyCommand=" + shell.Join(words) + " " + remote
+
+	// The preset's own way in is replaced; what the target added stays.
+	args := []string{"-o", proxy}
+
+	for i := 0; i < len(m.SSHArgs); i++ {
+		if m.SSHArgs[i] == "-o" && i+1 < len(m.SSHArgs) && strings.HasPrefix(m.SSHArgs[i+1], "ProxyCommand=") {
+			i++
+
+			continue
+		}
+
+		args = append(args, m.SSHArgs[i])
+	}
+
+	m.SSHArgs = args
+
+	// The machine in the middle comes up first.
+	if hop.Start != "" {
+		if m.Start != "" {
+			m.Start = hop.Start + " && " + m.Start
+		} else {
+			m.Start = hop.Start
+		}
+	}
+
+	return nil
 }
 
 func (t Target) machine(name string) (Machine, error) {
@@ -145,7 +231,7 @@ func (t Target) d8(m *Machine) error {
 	}
 
 	m.Destination = t.VM + "." + t.Namespace
-	m.SSHArgs = []string{"-o", "ProxyCommand=d8 v port-forward --stdio=true %h %p"}
+	m.SSHArgs = []string{"-o", "ProxyCommand=" + reachD8}
 
 	return nil
 }
@@ -161,6 +247,15 @@ func (t Target) finish(m Machine) (Machine, error) {
 	}
 
 	m.SSHArgs = append(m.SSHArgs, t.SSH...)
+
+	for _, path := range t.Sync {
+		rel, ok := strings.CutPrefix(path, "~/")
+		if !ok || rel == "" || filepath.Clean(rel) != rel || strings.HasPrefix(rel, "..") {
+			return Machine{}, fmt.Errorf("sync %q: a plain path under the home, like ~/.ssh/known", path)
+		}
+
+		m.Sync = append(m.Sync, rel)
+	}
 
 	switch {
 	case t.Agent == nil:
