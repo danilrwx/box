@@ -1,0 +1,250 @@
+// Copyright 2026 Daniil Antoshin
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package cli_test
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/danilrwx/box/internal/cli"
+)
+
+const targets = `
+default = "vm"
+
+[target.vm]
+preset = "lima"
+
+[target.xeon]
+dir = "~/w"
+
+[target.plain]
+host = "plain.example.com"
+tmux = false
+`
+
+// world is a box whose ssh and shell only write down what they were asked.
+type world struct {
+	app      *cli.App
+	out, err bytes.Buffer
+	ssh      [][]string
+	local    []string
+	copy     func([]byte) bool
+}
+
+func newWorld(t *testing.T, configuration string) *world {
+	t.Helper()
+
+	dir := t.TempDir()
+	env := map[string]string{"HOME": "/home/d", "BOX_CONFIG": filepath.Join(dir, "config.toml"), "DISPLAY": ":0"}
+
+	if configuration != "" {
+		if err := os.WriteFile(env["BOX_CONFIG"], []byte(configuration), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	w := &world{}
+	w.app = &cli.App{
+		Stdout:   &w.out,
+		Stderr:   &w.err,
+		Getenv:   func(key string) string { return env[key] },
+		LookPath: func(string) (string, error) { return "", errors.New("not installed") },
+		GOOS:     "linux",
+		Attach: func(argv []string, onCopy func([]byte) bool) (int, error) {
+			w.ssh = append(w.ssh, argv)
+			w.copy = onCopy
+
+			return 0, nil
+		},
+		Local: func(line string) error {
+			w.local = append(w.local, line)
+
+			return nil
+		},
+	}
+
+	return w
+}
+
+func TestSession(t *testing.T) {
+	control := []string{"-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-%C", "-o", "ControlPersist=10m"}
+	with := func(rest ...string) []string { return append(append([]string{}, control...), rest...) }
+
+	tests := []struct {
+		name  string
+		args  []string
+		ssh   []string
+		local []string
+	}{
+		{
+			"bare box is the default target, brought up first", nil,
+			[]string{"-F", "/home/d/.lima/default/ssh.config", "-t", "lima-default", "exec tmux new-session -A -s 'work'"},
+			[]string{"limactl list --format '{{.Status}}' default | grep -qx Running || limactl start default"},
+		},
+		{
+			"a target",
+			[]string{"xeon"},
+			with("-t", "xeon", `exec tmux new-session -A -s 'work' -c "$HOME"/'w'`), nil,
+		},
+		{
+			"a named session",
+			[]string{"xeon", "api"},
+			with("-t", "xeon", `exec tmux new-session -A -s 'api' -c "$HOME"/'w'`), nil,
+		},
+		{
+			"a host that is only in ~/.ssh/config",
+			[]string{"build"},
+			with("-t", "build", "exec tmux new-session -A -s 'work'"), nil,
+		},
+		{"a login shell", []string{"plain"}, with("-t", "plain.example.com"), nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, targets)
+
+			if code := w.app.Run(tt.args); code != 0 {
+				t.Fatalf("exit %d: %s", code, w.err.String())
+			}
+
+			if len(w.ssh) != 1 || !reflect.DeepEqual(w.ssh[0], tt.ssh) {
+				t.Errorf("ssh\n got %q\nwant %q", w.ssh, tt.ssh)
+			}
+
+			if !reflect.DeepEqual(w.local, tt.local) {
+				t.Errorf("local %q, want %q", w.local, tt.local)
+			}
+		})
+	}
+}
+
+func TestSessionWithoutAConfiguration(t *testing.T) {
+	w := newWorld(t, "")
+
+	if code := w.app.Run([]string{"xeon"}); code != 0 || len(w.ssh) != 1 {
+		t.Fatalf("box HOST with no configuration: exit %d, %s", code, w.err.String())
+	}
+
+	w = newWorld(t, "")
+
+	if code := w.app.Run(nil); code != 1 || !strings.Contains(w.err.String(), "box HOST") || len(w.ssh) != 0 {
+		t.Errorf("bare box with no configuration: exit %d, %q", code, w.err.String())
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	tests := []struct {
+		name          string
+		configuration string
+		args          []string
+		problem       string
+	}{
+		{"a broken configuration", "[target.a]\nhots = 1", []string{"a"}, "unknown key"},
+		{"a session where there is no tmux", targets, []string{"plain", "api"}, "tmux = false"},
+		{"a session name for the shell to chew on", targets, []string{"xeon", "a;b"}, "session"},
+		{"an option as a target", targets, []string{"-oProxyCommand=x"}, "no target"},
+		{"too many words", targets, []string{"xeon", "a", "b"}, "usage"},
+		{"up without a target", targets, []string{"up"}, "usage"},
+		{"down where nothing stops it", targets, []string{"down", "xeon"}, "set start and stop"},
+		{"ls with an argument", targets, []string{"ls", "x"}, "no arguments"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newWorld(t, tt.configuration)
+
+			if code := w.app.Run(tt.args); code != 1 {
+				t.Fatalf("exit %d", code)
+			}
+
+			if !strings.Contains(w.err.String(), tt.problem) || !strings.HasPrefix(w.err.String(), "box: ") {
+				t.Errorf("stderr %q does not mention %q", w.err.String(), tt.problem)
+			}
+
+			if len(w.ssh)+len(w.local) != 0 {
+				t.Errorf("something ran: %q %q", w.ssh, w.local)
+			}
+		})
+	}
+}
+
+func TestPower(t *testing.T) {
+	w := newWorld(t, targets)
+
+	if code := w.app.Run([]string{"down", "vm"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	if code := w.app.Run([]string{"up", "vm"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	want := []string{
+		"limactl stop default",
+		"limactl list --format '{{.Status}}' default | grep -qx Running || limactl start default",
+	}
+	if !reflect.DeepEqual(w.local, want) || len(w.ssh) != 0 {
+		t.Errorf("local %q, ssh %q", w.local, w.ssh)
+	}
+}
+
+func TestList(t *testing.T) {
+	w := newWorld(t, targets)
+
+	if code := w.app.Run([]string{"ls"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	want := strings.Join([]string{
+		"  TARGET  PRESET  SSH",
+		"  plain   ssh     plain.example.com",
+		"* vm      lima    lima-default",
+		"  xeon    ssh     xeon",
+		"",
+	}, "\n")
+	if w.out.String() != want {
+		t.Errorf("ls printed\n%s\nwant\n%s", w.out.String(), want)
+	}
+}
+
+func TestHelpAndVersionNeedNoConfiguration(t *testing.T) {
+	for _, arg := range []string{"help", "--help", "-h", "version"} {
+		w := newWorld(t, "this is not TOML")
+
+		if code := w.app.Run([]string{arg}); code != 0 || !strings.Contains(w.out.String(), "box") {
+			t.Errorf("box %s: exit %d, %q %q", arg, code, w.out.String(), w.err.String())
+		}
+	}
+}
+
+// Without a clipboard on this computer the request must stay in the stream,
+// for a terminal that may take it.
+func TestCopyIsDeclinedWithoutAClipboard(t *testing.T) {
+	w := newWorld(t, targets)
+
+	if code := w.app.Run([]string{"xeon"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	if w.copy([]byte("text")) {
+		t.Error("the text was claimed with nowhere to put it")
+	}
+}

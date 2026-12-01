@@ -1,0 +1,56 @@
+name: ci
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+
+      - uses: golangci/golangci-lint-action@db9de0fc1a667e1a49d2291a1a042dff081d78f6 # v9
+        with:
+          version: v2.15.0
+
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: gofmt -l . | tee /tmp/fmt && test ! -s /tmp/fmt
+
+      # The installer against a release built right here: download, checksum,
+      # unpack, run.
+      - name: install.sh installs what the release would ship
+        run: |
+          shellcheck install.sh
+          sh install.sh --self-test
+          mkdir -p "$RUNNER_TEMP/release"
+          go build -o "$RUNNER_TEMP/release/box" ./cmd/box
+          (cd "$RUNNER_TEMP/release" && tar -czf box_linux_amd64.tar.gz box && rm box &&
+            sha256sum box_* > sha256sums.txt)
+          BOX_BASE_URL="file://$RUNNER_TEMP/release" BOX_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
+          "$RUNNER_TEMP/bin/box" version
+          echo broken >> "$RUNNER_TEMP/release/box_linux_amd64.tar.gz"
+          if BOX_BASE_URL="file://$RUNNER_TEMP/release" BOX_INSTALL_DIR="$RUNNER_TEMP/bin2" sh install.sh; then
+            echo "a tampered archive was installed" >&2; exit 1
+          fi
+
+      # box is a client for three systems; none of them may stop building.
+      - name: build for every client
+        run: |
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 openbsd/amd64 openbsd/arm64; do
+            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -o /dev/null ./cmd/box
+          done
+
+  # The pseudo-terminal is the one part that differs between systems.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - run: go test -race ./...

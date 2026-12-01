@@ -1,16 +1,26 @@
-# Architecture
+# Design
 
-Status: design. Nothing here is implemented. What was checked, and how, is in
+Status: the first step of [Order of work](#order-of-work) exists: the client, the
+`ssh`, `lima` and `d8` presets, the pseudo-terminal and the clipboard through
+OSC 52. Everything else here is design. What was checked, and how, is in
 [Verified](#verified); what was not is in [Open questions](#open-questions).
 
 ## The product
 
-One binary that turns any machine into a workplace that behaves the same: a local
-VM, a server, a VM on a server. One command leads to your session; the clipboard,
-screenshots, links, ports and files work as if the machine were local.
+Comfortable access to a machine you write code on, by hand or with agents: a local
+VM, a server, a VM on a server or in a cluster. One command leads to your session;
+the clipboard, screenshots, links, ports, files and credentials work as if the
+machine were local.
 
-Out of scope: setting up the environment (your own script does that, a dotfiles
-installer for example), orchestration, teams, a web interface.
+`box` manages access, not machines. Out of scope:
+
+- **Setting a machine up.** Your own script does that (a dotfiles installer, for
+  example); `box setup` only copies and runs it.
+- **Creating machines.** That stays with `limactl`, `kubectl`, a cloud console.
+- Orchestration, teams, a web interface.
+
+Switching a machine on and off is at the edge: `box` does not know hypervisors, it
+runs the two commands a target names (see Backends).
 
 ## What it looks like
 
@@ -19,9 +29,9 @@ box                  # the session on the default target
 box xeon             # another target
 box xeon api         # a named session there
 box ls               # targets and their state
-box up|down|rm TARGET
-box setup TARGET     # copy and run your setup script
-box cp, box mount, box forward
+box up|down TARGET   # the commands the target names, if any
+box setup TARGET     # copy and run your setup script (planned)
+box cp, box mount, box forward   # planned
 ```
 
 Targets live in one TOML file:
@@ -77,34 +87,56 @@ client (macOS / Debian / OpenBSD)            machine
 
 ## Backends
 
-A backend answers two questions: how to switch the machine on and off, and what to
-put in front of `ssh` to reach it. The second answer is an ordinary SSH option, so
-nothing above the backend knows which one it is talking to.
+A target needs one thing: what to put in front of `ssh` to reach it. That is an
+ordinary SSH option, so nothing above knows what kind of machine it is. Starting
+and stopping are optional commands in the target, run as they are:
 
-| Backend | The machine | On and off | How SSH reaches it |
+```toml
+[target.vm]
+ssh_config = "~/.lima/default/ssh.config"
+host = "lima-default"
+start = "limactl start default"
+stop = "limactl stop default"
+```
+
+A backend is then a preset that fills these in from a shorter description:
+
+| Preset | The machine | Start and stop | How SSH reaches it |
 |---|---|---|---|
-| `ssh` | any host | not ours to switch | `~/.ssh/config`, jump hosts included |
+| `ssh` | any host | none | `~/.ssh/config`, jump hosts included |
 | `lima` | a VM on this computer, or `on` another host | `limactl` | Lima's own `ssh.config` |
 | `d8` | a VM in Deckhouse Virtualization | `d8 v start`, `d8 v stop` | `ProxyCommand d8 v port-forward --stdio=true VM.NAMESPACE 22` |
 
-`d8` goes through the Kubernetes API, so there is no UDP path to such a VM: it
-always uses the SSH transport, and its speed is that of the API connection.
-Creating the VM itself (a `VirtualMachine` manifest and its disk) stays with
-`kubectl`; `box` starts, stops and enters what exists.
+`d8` goes through the Kubernetes API, and a port-forward there carries TCP only,
+so such a VM gets the session over a forwarded TCP port rather than over UDP. Its
+speed is that of the API connection, but a reconnect is only a new port-forward.
 
-Another hypervisor is one more row: VirtualBox, libvirt, a cloud.
+Another hypervisor is one more preset, or no preset at all: three lines in the
+config.
 
 ## Transport
 
+Two layers. The **session** is ours: after the first login the two sides share a
+one-time key, and every feature is a stream inside one resumable session. The
+**carrier** only moves bytes and may be replaced under a living session:
+
+| Carrier | When | A reconnect needs |
+|---|---|---|
+| QUIC over UDP | the machine is reachable directly | nothing: the session moves to the new address |
+| TCP to the machine's `box` port | UDP does not pass | a new TCP connection |
+| TCP through a port-forward (`d8 v port-forward`, `kubectl`) | the machine is in a cluster | a new port-forward: cluster credentials, not the SSH key |
+| a stream inside the kept SSH connection | behind a jump host, or nothing else works | a new SSH login when that connection dies |
+
 1. The first connection is always the system `ssh`: your config, jump hosts, the
-   agent and its confirmation dialog all work as they do today.
-2. Over SSH the two sides exchange a one-time key and open their own channel over
-   UDP (QUIC). Every feature is a stream inside it.
-3. A dropped link, a new network, a sleeping laptop: the channel continues without
-   a new login and without the key confirmation dialog. This is Mosh's model.
-4. Where UDP does not pass, or the target is behind a jump host, everything runs
-   over one kept SSH connection (ControlMaster) with ordinary reconnects. A jump
-   host's connection is opened once and shared by every target behind it.
+   agent and its confirmation dialog all work as they do today. It uploads the
+   binary, starts it and exchanges the session key.
+2. The client then picks the best carrier that works and keeps the session on it.
+3. A dropped link, a new network, a sleeping laptop: the session resumes on a new
+   carrier with the session key. Except on the last carrier, the SSH key is not
+   touched again and no confirmation dialog appears. This is Mosh's model, without
+   being tied to UDP.
+4. A jump host's SSH connection is opened once and shared by every target behind
+   it.
 
 Local echo (showing typed characters before the server confirms them) is not in
 the first version. It needs the client to model the screen; on a local network it
@@ -117,10 +149,34 @@ is not needed.
 | Clipboard from the machine | OSC 52 caught in the terminal stream; shims for `xclip`, `wl-copy`, `xsel`, `pbcopy` |
 | Images to the machine | the `xclip` / `wl-paste` shim asks the client for the image; a screenshots directory as the explicit fallback |
 | Links | shims for `xdg-open`, `$BROWSER`, `sensible-browser`; a `localhost:PORT` link gets its port forwarded first |
-| Ports | from the config; later, new listening ports are noticed |
-| Files | `box cp` both ways, `box mount` |
+| Ports | from the config, and new listening ports on the machine are noticed and offered: a web UI under development opens at the same `localhost:PORT` on the client |
+| Files | `box cp` both ways |
+| A client directory on the machine | reverse sshfs: the client serves SFTP into a session stream, `sshfs` on the machine mounts it. No FUSE on the client. The screenshots directory is the first use |
+| The machine's files on the client | `box mount` with `sshfs`, where the client has FUSE |
 | Notifications | a bell or notification sequence in the stream becomes a system notification |
 | Sessions | tmux on the machine; they survive any disconnect |
+
+## Credentials
+
+Nothing secret is stored on the machine. It is asked for on the client, when
+needed, for as long as the session lives.
+
+| What | How it reaches the machine |
+|---|---|
+| SSH agent | the client's agent socket appears on the machine, through the session and not only through `ssh -A`, so it survives a change of carrier. The agent's own confirmation stays |
+| GPG agent | the client's restricted socket (`S.gpg-agent.extra`) becomes the machine's agent socket; the machine holds public keys only |
+| API keys and tokens | named in the config, read on the client from its keychain, `pass` or environment. Given to the session as environment variables, or on demand through a helper (`box secret NAME`) for tools that can call one: Claude Code's `apiKeyHelper`, a Git credential helper |
+| Git over HTTPS | `git credential` on the machine asks the client |
+| Browser logins | a link opens on the client, its `localhost` port forwarded first (see Features) |
+
+Two things to keep in mind. A variable given to tmux lives in the tmux server
+after we disconnect, so a helper that asks each time is better wherever the tool
+supports one. And whoever is root on the machine can use everything forwarded
+while we are connected: that is why confirmation on the client matters.
+
+Still to look at: cloud and Kubernetes credentials (exec plugins that could ask
+the client the same way), a port on the client offered to the machine (a local
+proxy or model), a proxy through the machine into its network.
 
 ## Trust
 
@@ -137,9 +193,10 @@ The machine is trusted less than the client.
 
 - **A binary on the machine is required** for most features. Where nothing may be
   installed, what remains is the terminal and OSC 52.
-- **The best mode needs UDP.** Behind jump hosts and in closed networks the product
-  is more modest.
-- **Mounting on macOS** needs third-party software (see Verified).
+- **The best carrier needs UDP.** Over TCP a lost packet stalls every stream for a
+  moment, and behind a jump host a long outage means a new SSH login.
+- **Mounting the machine's files on macOS** needs third-party software (see
+  Verified). Sharing a client directory with the machine does not.
 - **No local echo** in the first version: over a slow link typing lags.
 - **Shims are fragile.** A program that reaches the clipboard in its own way goes
   past them.
@@ -160,12 +217,30 @@ The machine is trusted less than the client.
 - **Several clients on one machine**: the clipboard goes to the one the last input
   came from.
 
+## Code
+
+```
+cmd/box              main: nothing but the exit code
+internal/cli         the command surface; its edges to the world are fields, so
+                     tests replace ssh and the shell
+internal/config      the TOML file, the presets, a target resolved into a Machine
+internal/ssh         command lines for the system ssh; shell quoting
+internal/term        a command behind a pseudo-terminal of our own
+internal/osc         the stream filter that takes clipboard requests out
+internal/clipboard   this computer's clipboard program
+internal/version     what the release build stamps in
+```
+
+Each package knows one thing and depends downwards only: `cli` wires the rest,
+`config` and `osc` depend on nothing of ours. What the machine side will need
+(the shims, the session protocol) gets its own packages next to these.
+
 ## Order of work
 
 1. Client, `ssh` backend, pseudo-terminal, clipboard through OSC 52. Useful alone.
 2. The binary on the machine: shims, links, images, files.
-3. The `lima` backend, local and on a remote host.
-4. The UDP transport.
+3. Credentials: agents, secrets on demand. The `lima` and `d8` presets.
+4. The session protocol and its carriers: TCP first, then QUIC.
 5. Noticing ports, mounting, the project page.
 
 ## Verified
@@ -212,6 +287,17 @@ v0.66.0. Not tried by us.
 
 ### Mounting
 
+The direction that matters most needs nothing on the client. lima-vm/sshocker
+(Go, Apache-2.0, Lima's predecessor) mounts a client directory on the remote host
+with "reverse sshfs": `sshfs` is installed on the server, not on the client, and
+the client only serves SFTP. Its README names an OpenSSH `sftp-server` driver as
+the recommended one and a built-in Go one, and its packages include
+`pkg/reversesshfs`. We read the README and the package list, not the code: how it
+wires `sshfs` on the remote side is still to be read there.
+
+The other direction, the machine's files on the client:
+
+
 - **Linux**: `sshfs`.
 - **OpenBSD**: `fuse(4)` is in the base system and `sysutils/sshfs-fuse` (2.10) is
   in ports.
@@ -225,8 +311,10 @@ v0.66.0. Not tried by us.
   it look at `SSH_CONNECTION` first?
 - Does `quic-go`'s migration hold up when the client's address changes without
   warning (sleep, a new Wi-Fi), and how fast does it notice?
-- Which mount to offer on macOS, or whether to offer one at all: `box cp` and a
-  synced directory may be enough.
+- Whether `box mount` (the machine's files on the client) is worth having on
+  macOS at all, now that reverse sshfs covers sharing a client directory.
+- Whether to import sshocker's `pkg/reversesshfs` or write the same over our own
+  session stream, where there is no `ssh` process to hang it on.
 - Whether mounting on OpenBSD needs root.
 - The name: `box` is a working name.
 
@@ -237,5 +325,6 @@ v0.66.0. Not tried by us.
 - FUSE-T: https://www.fuse-t.org/
 - OpenBSD fuse(4): https://man.openbsd.org/fuse.4
 - OpenBSD port sysutils/sshfs-fuse: https://openports.pl/path/sysutils/sshfs-fuse
+- lima-vm/sshocker (reverse sshfs): https://github.com/lima-vm/sshocker
 - wincent/clipper (a socket through SSH for the clipboard): https://github.com/wincent/clipper
 - hqhq1025/clipaste (an xclip shim for images): https://github.com/hqhq1025/clipaste

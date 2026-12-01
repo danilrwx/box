@@ -1,0 +1,44 @@
+name: release
+
+# Push a tag like v0.1.0: the binaries for every client, their checksums and the
+# release that install.sh downloads from.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+
+      - run: go test ./...
+
+      - name: the binaries and the tarballs
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 openbsd/amd64 openbsd/arm64; do
+            os=${target%/*} arch=${target#*/}
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X github.com/danilrwx/box/internal/version.Version=$TAG" \
+              -o dist/box ./cmd/box
+            tar -czf "dist/box_${os}_${arch}.tar.gz" -C dist box
+          done
+          rm -f dist/box
+          (cd dist && sha256sum box_* > sha256sums.txt)
+          ls -lh dist
+
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* --title "box ${TAG#v}" --generate-notes
