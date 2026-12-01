@@ -209,7 +209,7 @@ else passes through byte for byte.
   terminal.
 
 Nothing is installed on the machine for this. One thing is needed there: inside
-tmux, a program's copy request reaches the terminal only with `set -g
+tmux, a program's copy request reaches the terminal only with `set -s
 set-clipboard on` in the machine's `tmux.conf`. tmux's own copy mode works
 without it.
 
