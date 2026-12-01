@@ -153,6 +153,10 @@ sshd -i` are ProxyCommands like any other, and with `via` and `sudo` they nest
 exactly as the `d8` command does. A container that publishes its SSH port is
 simply a host with a `port`.
 
+The `d8` type was tried against a real cluster: a VM made for the purpose,
+entered with `d8 v port-forward` from a laptop-side kubeconfig, with tmux, the
+clipboard, `sync`, a secret (in `/run/user`, as meant) and the agent.
+
 Tried against a real container (Podman, Debian with `openssh-server`): the
 session in tmux, a copy from tmux reaching the client's clipboard, `sync`, a
 secret that is there during the session and gone after it, the forwarded agent,

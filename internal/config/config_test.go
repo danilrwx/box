@@ -224,6 +224,29 @@ targets:
 	}
 }
 
+// A kubeconfig with several clusters, or with no current one, needs the
+// context said out loud.
+func TestD8Context(t *testing.T) {
+	file, err := config.Parse("targets: {vm: {type: d8, vm: dev, namespace: team, context: staging.example}}")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	machine, err := file.Machine("vm")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "d8 v port-forward --stdio=true %h %p --context staging.example"
+	if machine.Reach != want || machine.SSHArgs[1] != "ProxyCommand="+want {
+		t.Errorf("Reach = %q, SSHArgs = %q", machine.Reach, machine.SSHArgs)
+	}
+
+	if _, err := config.Parse("targets: {vm: {type: d8, vm: dev, namespace: team, context: 'a; b'}}"); err == nil {
+		t.Error("a context that would break the command was accepted")
+	}
+}
+
 // Podman is Docker with another program's name.
 func TestPodman(t *testing.T) {
 	file, err := config.Parse("targets: {api: {type: podman, container: api, user: dev}}")

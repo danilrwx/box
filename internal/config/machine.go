@@ -341,8 +341,8 @@ func (t Target) lima(m *Machine) error {
 // d8: a VM in Deckhouse Virtualization, reached through the Kubernetes API the
 // way "d8 v ssh" does it.
 func (t Target) d8(m *Machine) error {
-	if t.Host != "" || t.Instance != "" || t.Container != "" || t.Pod != "" || t.Context != "" {
-		return errors.New("the d8 type takes vm, namespace and user")
+	if t.Host != "" || t.Instance != "" || t.Container != "" || t.Pod != "" {
+		return errors.New("the d8 type takes vm, namespace, context and user")
 	}
 
 	if !wordRE.MatchString(t.VM) || !wordRE.MatchString(t.Namespace) {
@@ -352,7 +352,17 @@ func (t Target) d8(m *Machine) error {
 	m.Destination = t.VM + "." + t.Namespace
 	m.Label = "VM " + t.VM + " in namespace " + t.Namespace
 	m.Reach = reachD8
-	m.SSHArgs = []string{"-o", "ProxyCommand=" + reachD8}
+
+	// Without a context d8 takes the kubeconfig's current one, which may not be set.
+	if t.Context != "" {
+		if !wordRE.MatchString(t.Context) {
+			return fmt.Errorf("context %q is not a name d8 would take", t.Context)
+		}
+
+		m.Reach += " --context " + t.Context
+	}
+
+	m.SSHArgs = []string{"-o", "ProxyCommand=" + m.Reach}
 
 	return nil
 }
