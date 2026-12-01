@@ -116,7 +116,7 @@ $ box ls
 | `type` | what kind of machine: `ssh` (the default) for a host, `lima` for a Lima VM on this computer, `d8` for a VM in Deckhouse Virtualization, `docker` or `podman` for a container, `k8s` for a pod |
 | `host`, `user`, `port` | where ssh goes; `host` defaults to the target's name |
 | `instance` | which Lima VM, by its name in `limactl list`; `default` when left out |
-| `vm`, `namespace` | the virtual machine for `d8` |
+| `vm`, `namespace`, `context` | the virtual machine for `d8`, and the kubeconfig context when it is not the current one |
 | `container` | the Docker container; for `k8s`, the container in the pod when it has several |
 | `pod`, `namespace`, `context` | the pod for `k8s`, and the kubectl context when it is not the current one |
 | `via` | another target to go through: the jump, or the `d8` command, runs there instead of on this computer |
