@@ -156,6 +156,29 @@ is not needed.
 | Notifications | a bell or notification sequence in the stream becomes a system notification |
 | Sessions | tmux on the machine; they survive any disconnect |
 
+## Sessions and leaving them
+
+A session outlives the connection only if something on the machine holds its
+terminal. Today that is tmux, and leaving is tmux's own detach (`Ctrl-b d`).
+With `tmux = false` nothing holds it: the shell is a child of the connection, and
+closing one ends the other, with whatever ran inside.
+
+The binary on the machine can be the holder itself: it keeps the terminal and the
+program, and a connection only looks at them. Then:
+
+- A lost connection and a deliberate detach are the same event. The session
+  stays; the next `box TARGET` shows it again.
+- Leaving is `Enter ~ .`, the sequence ssh already taught everyone. Over SSH it
+  is ssh that hears it; on our own carriers box hears it itself. No new key.
+- Coming back needs the screen redrawn. A holder that does not model the screen
+  can only make the program redraw (a window-size signal) and replay the last
+  output it kept; a shell's older lines are gone. tmux models the screen, and
+  that is the price of being without it.
+
+tmux stays the default: windows, panes, scrollback and a correct redraw come
+with it. The holder is for machines without tmux and for people who run tmux on
+their own computer and do not want a second one inside it.
+
 ## Credentials
 
 Nothing secret is stored on the machine. It is asked for on the client, when
