@@ -163,7 +163,7 @@ targets:
 	}
 
 	wantArgs = []string{
-		"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-%%C' '-o' 'ControlPersist=10m' '-a' 'jump.example.com' -W %h:%p`,
+		"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-jump-%%C' '-o' 'ControlPersist=10m' '-a' 'jump.example.com' -W %h:%p`,
 	}
 	if !reflect.DeepEqual(inner.SSHArgs, wantArgs) || inner.Start != "" {
 		t.Errorf("inner: %q, start %q", inner.SSHArgs, inner.Start)

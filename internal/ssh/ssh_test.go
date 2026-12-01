@@ -35,10 +35,10 @@ func TestAttach(t *testing.T) {
 	}{
 		{
 			"a host: one shared connection and the tmux session",
-			config.Machine{Destination: "server", Multiplex: true, SSHArgs: []string{"-A"}, Dir: "~/w"},
+			config.Machine{Name: "home", Destination: "server", Multiplex: true, SSHArgs: []string{"-A"}, Dir: "~/w"},
 			"work",
 			[]string{
-				"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-%C", "-o", "ControlPersist=10m",
+				"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-home-%C", "-o", "ControlPersist=10m",
 				"-A", "-t", "server", `exec tmux new-session -A -s 'work' -c "$HOME"/'w'`,
 			},
 		},

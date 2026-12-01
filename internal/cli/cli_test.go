@@ -45,6 +45,13 @@ targets:
     tmux: false
 `
 
+// control is how every ssh to a target begins: its own kept connection.
+func control(target string) []string {
+	return []string{
+		"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-" + target + "-%C", "-o", "ControlPersist=10m",
+	}
+}
+
 // world is a box whose ssh and shell only write down what they were asked.
 type world struct {
 	app      *cli.App
@@ -176,8 +183,7 @@ func newWorld(t *testing.T, configuration string) *world {
 }
 
 func TestSession(t *testing.T) {
-	control := []string{"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-%C", "-o", "ControlPersist=10m"}
-	with := func(rest ...string) []string { return append(append([]string{}, control...), rest...) }
+	with := func(target string, rest ...string) []string { return append(control(target), rest...) }
 
 	tests := []struct {
 		name  string
@@ -193,19 +199,19 @@ func TestSession(t *testing.T) {
 		{
 			"a target",
 			[]string{"server"},
-			with("-t", "server", `exec tmux new-session -A -s 'work' -c "$HOME"/'w'`), nil,
+			with("server", "-t", "server", `exec tmux new-session -A -s 'work' -c "$HOME"/'w'`), nil,
 		},
 		{
 			"a named session",
 			[]string{"server", "api"},
-			with("-t", "server", `exec tmux new-session -A -s 'api' -c "$HOME"/'w'`), nil,
+			with("server", "-t", "server", `exec tmux new-session -A -s 'api' -c "$HOME"/'w'`), nil,
 		},
 		{
 			"a host that is only in ~/.ssh/config",
 			[]string{"build"},
-			with("-t", "build", "exec tmux new-session -A -s 'work'"), nil,
+			with("build", "-t", "build", "exec tmux new-session -A -s 'work'"), nil,
 		},
-		{"a login shell", []string{"plain"}, with("-t", "plain.example.com"), nil},
+		{"a login shell", []string{"plain"}, with("plain", "-t", "plain.example.com"), nil},
 	}
 
 	for _, tt := range tests {
@@ -572,7 +578,6 @@ targets:
 // A container is an SSH machine like any other: only the way to its SSH server
 // differs, and that is one option for ssh.
 func TestContainers(t *testing.T) {
-	control := []string{"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-%C", "-o", "ControlPersist=10m"}
 	unpinned := []string{"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR"}
 	with := func(parts ...[]string) []string { return slices.Concat(parts...) }
 
@@ -585,15 +590,15 @@ func TestContainers(t *testing.T) {
 		{
 			"a local container: docker exec carries the connection",
 			"api",
-			with(control, []string{"-o", "ProxyCommand=docker exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR"}, unpinned,
+			with(control("api"), []string{"-o", "ProxyCommand=docker exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR"}, unpinned,
 				[]string{"-A", "-t", "dev@api.docker", "exec tmux new-session -A -s 'work' -c '/src'"}),
 			[]string{"docker start api >/dev/null"},
 		},
 		{
 			"a container on another machine: docker runs there",
 			"remote",
-			with(control, []string{
-				"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-%%C' '-o' 'ControlPersist=10m' ` +
+			with(control("remote"), []string{
+				"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-build-%%C' '-o' 'ControlPersist=10m' ` +
 					`'-a' 'build.example.com' 'docker exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR'`,
 			}, unpinned, []string{"-t", "api.docker", "exec tmux new-session -A -s 'work'"}),
 			[]string{"'ssh' '-a' 'build.example.com' 'docker start api >/dev/null'"},
@@ -601,7 +606,7 @@ func TestContainers(t *testing.T) {
 		{
 			"a container that publishes a port is a host",
 			"published",
-			with(control, []string{"-p", "2222", "-t", "localhost", "exec tmux new-session -A -s 'work'"}),
+			with(control("published"), []string{"-p", "2222", "-t", "localhost", "exec tmux new-session -A -s 'work'"}),
 			nil,
 		},
 	}
@@ -691,5 +696,44 @@ func TestTheSocketDirectoryIsMade(t *testing.T) {
 
 	if code := w.app.Run([]string{"vm"}); code != 0 || len(w.made) != 0 {
 		t.Errorf("exit %d, made %q", code, w.made)
+	}
+}
+
+// Two targets may name one machine and reach it two ways. Each keeps its own
+// connection, or the second would silently travel the first one's way: a pod
+// meant to go through the master was once entered around it.
+func TestEachTargetKeepsItsOwnConnection(t *testing.T) {
+	w := newWorld(t, `
+targets:
+  master-0:
+    host: master.example.com
+    sudo: true
+  direct:
+    type: k8s
+    pod: web-0
+  through:
+    type: k8s
+    pod: web-0
+    via: master-0
+`)
+
+	for _, target := range []string{"direct", "through"} {
+		if code := w.app.Run([]string{target}); code != 0 {
+			t.Fatal(w.err.String())
+		}
+	}
+
+	direct, through := w.ssh[0], w.ssh[1]
+	if direct[len(direct)-2] != through[len(through)-2] {
+		t.Fatalf("the two do not name one machine: %q, %q", direct, through)
+	}
+
+	if direct[4] == through[4] || direct[4] != "ControlPath=/home/d/.ssh/box-direct-%C" {
+		t.Errorf("connections: %q and %q", direct[4], through[4])
+	}
+
+	// And the way through was really asked for its password.
+	if len(w.asked) != 1 {
+		t.Errorf("asked %q", w.asked)
 	}
 }
