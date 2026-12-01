@@ -24,6 +24,9 @@ import (
 	"github.com/danilrwx/box/internal/version"
 )
 
+// secretIdle is how long a secret outlives a connection that went silent.
+const secretIdle = 30 * time.Second
+
 // App is box with its edges to the world exposed, so tests can stand in for
 // them.
 type App struct {
@@ -43,6 +46,10 @@ type App struct {
 	ReadFile func(path string) ([]byte, error)
 	// SyncEvery is how often the sync files are looked at during a session.
 	SyncEvery time.Duration
+	// Secret runs a command of this computer for a secret's content.
+	Secret func(command string) ([]byte, error)
+	// Hold keeps content on the machine with ssh argv until release is called.
+	Hold func(argv []string, content []byte) (release func(), err error)
 
 	// code is what the session on the machine exited with.
 	code int
@@ -62,6 +69,10 @@ func Main() int {
 		ReadFile: os.ReadFile,
 
 		SyncEvery: 3 * time.Second,
+		Secret:    secret,
+		Hold: func(argv []string, content []byte) (func(), error) {
+			return hold(exec.Command("ssh", argv...), content, secretIdle/3)
+		},
 	}
 
 	return app.Run(os.Args[1:])
@@ -309,6 +320,23 @@ func (a *App) session(args []string) error {
 			cancel()
 			<-done
 		}()
+	}
+
+	// Secrets are asked for here and held there until this function returns.
+	for _, item := range machine.Secrets {
+		content, err := a.Secret(item.Command)
+		if err == nil {
+			var release func()
+
+			argv := ssh.Keep(machine, a.Getenv("HOME"), item.Path, len(content), secretIdle)
+			if release, err = a.Hold(argv, content); err == nil {
+				defer release()
+			}
+		}
+
+		if err != nil {
+			fmt.Fprintf(a.Stderr, "box: secret ~/%s: %v\n", item.Path, err)
+		}
 	}
 
 	a.code, err = a.Attach(ssh.Attach(machine, a.Getenv("HOME"), session), a.copier())

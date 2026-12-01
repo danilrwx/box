@@ -56,6 +56,7 @@ type world struct {
 	files  map[string]string // this computer's files, by path
 	pushed []string          // "path on the machine = content", in order
 	during func()            // runs while the session is open
+	events []string          // secrets held and released, and the session, in order
 }
 
 func newWorld(t *testing.T, configuration string) *world {
@@ -80,6 +81,7 @@ func newWorld(t *testing.T, configuration string) *world {
 		Attach: func(argv []string, onCopy func([]byte) bool) (int, error) {
 			w.ssh = append(w.ssh, argv)
 			w.copy = onCopy
+			w.events = append(w.events, "session")
 
 			if w.during != nil {
 				w.during()
@@ -108,6 +110,23 @@ func newWorld(t *testing.T, configuration string) *world {
 			return []byte(content), nil
 		},
 		SyncEvery: time.Millisecond,
+		Secret: func(command string) ([]byte, error) {
+			if command == "fail" {
+				return nil, errors.New("the store is locked")
+			}
+
+			return []byte("<" + command + ">"), nil
+		},
+		Hold: func(argv []string, content []byte) (func(), error) {
+			command := argv[len(argv)-1]
+			// The keeper script travels quoted as one word; undo that for reading.
+			command = strings.ReplaceAll(command, `'\''`, "'")
+			path := command[strings.Index(command, "link=")+5 : strings.Index(command, " size=")]
+
+			w.events = append(w.events, "hold "+path+" = "+string(content))
+
+			return func() { w.events = append(w.events, "release "+path) }, nil
+		},
 		Local: func(line string) error {
 			w.local = append(w.local, line)
 
@@ -367,5 +386,31 @@ func TestSyncKeepsTheFilesInStep(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("pushed\n got %q\nwant %q", got, want)
+	}
+}
+
+// A secret is asked for on this computer, held on the machine for the session
+// and let go after it. One that cannot be had is said so, and the session
+// still opens.
+func TestSecretsAreHeldForTheSession(t *testing.T) {
+	w := newWorld(t, "[target.xeon.secrets]\n'~/.netrc' = 'pass show netrc'\n'~/.config/gh/token' = 'fail'\n'~/.aws/key' = 'gopass show aws'")
+
+	if code := w.app.Run([]string{"xeon"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	want := []string{
+		`hold "$HOME"/'.aws/key' = <gopass show aws>`,
+		`hold "$HOME"/'.netrc' = <pass show netrc>`,
+		"session",
+		`release "$HOME"/'.netrc'`,
+		`release "$HOME"/'.aws/key'`,
+	}
+	if !reflect.DeepEqual(w.events, want) {
+		t.Errorf("events\n got %q\nwant %q", w.events, want)
+	}
+
+	if got := w.err.String(); got != "box: secret ~/.config/gh/token: the store is locked\n" {
+		t.Errorf("stderr %q", got)
 	}
 }

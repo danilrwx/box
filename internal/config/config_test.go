@@ -186,6 +186,26 @@ func TestSync(t *testing.T) {
 	}
 }
 
+func TestSecrets(t *testing.T) {
+	file, err := config.Parse("[target.a.secrets]\n'~/.netrc' = 'pass show work/netrc'\n'~/.config/gh/token' = 'gopass show -o gh'")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	machine, err := file.Machine("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []config.Secret{
+		{Path: ".config/gh/token", Command: "gopass show -o gh"},
+		{Path: ".netrc", Command: "pass show work/netrc"},
+	}
+	if !reflect.DeepEqual(machine.Secrets, want) {
+		t.Errorf("Secrets = %+v", machine.Secrets)
+	}
+}
+
 func TestDefaultName(t *testing.T) {
 	tests := []struct {
 		name, text, want, problem string
@@ -233,6 +253,9 @@ func TestParseRefuses(t *testing.T) {
 		{"sync outside the home", "[target.a]\nsync = ['/etc/passwd']", "under the home"},
 		{"sync climbing out", "[target.a]\nsync = ['~/../x']", "under the home"},
 		{"sync of the home itself", "[target.a]\nsync = ['~/']", "under the home"},
+		{"a secret outside the home", "[target.a.secrets]\n'/etc/x' = 'pass show x'", "under the home"},
+		{"a secret with no command", "[target.a.secrets]\n'~/.netrc' = ' '", "no command"},
+		{"a file both synced and secret", "[target.a]\nsync = ['~/.netrc']\n[target.a.secrets]\n'~/.netrc' = 'pass show x'", "both in sync and in secrets"},
 		{"via nowhere", "[target.a]\nvia = 'b'", "no such target"},
 		{"via a chain", "[target.a]\nvia = 'b'\n[target.b]\nvia = 'c'\n[target.c]", "not a chain"},
 		{"via for a local VM", "[target.a]\npreset = 'lima'\nvia = 'b'\n[target.b]", "ssh and d8 presets"},
