@@ -44,8 +44,11 @@ done
 exec 3<>"$dir/req"
 echo ready
 
+# How long box has been silent is counted in turns of this loop, about two
+# seconds each, and not read off the clock: a laptop that slept wakes with the
+# clock hours ahead, and nobody was silent for those hours.
 idle=@IDLE@
-last=$SECONDS
+quiet=0
 while :; do
   if IFS= read -r -t 2 asked <&3; then
     id=${asked%% *}
@@ -57,17 +60,18 @@ while :; do
     # Whole or not at all: the shim takes the file the moment it has its name.
     head -c "$size" > "$dir/reply.$id.new"
     mv "$dir/reply.$id.new" "$dir/reply.$id"
-    last=$SECONDS
+    quiet=0
     continue
   fi
 
   # Nothing was asked. Is box still there?
+  quiet=$((quiet + 2))
   while :; do
     status=0
     IFS= read -r -t 0.05 _ || status=$?
     [ "$status" = 0 ] || break
-    last=$SECONDS
+    quiet=0
   done
   [ "$status" -gt 128 ] || exit 0
-  [ $((SECONDS - last)) -lt "$idle" ] || exit 0
+  [ "$quiet" -lt "$idle" ] || exit 0
 done

@@ -18,14 +18,24 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"io"
 	"os/exec"
+	"time"
 
 	"github.com/danilrwx/box/internal/paste"
 )
 
-// pasteChannel starts the machine's end of the image channel and answers it
-// from images. The returned function ends both.
-func pasteChannel(argv []string, images paste.Clipboard) (func(), error) {
+// pasteRetry is how long box waits before it starts the machine's end again.
+var pasteRetry = 3 * time.Second
+
+// channel is one run of the machine's end.
+type channel struct {
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	questions *bufio.Reader
+}
+
+func startChannel(argv []string) (*channel, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 
 	stdin, err := cmd.StdinPipe()
@@ -54,18 +64,62 @@ func pasteChannel(argv []string, images paste.Clipboard) (func(), error) {
 		return nil, errors.New(firstLine(complaint.String(), "the machine did not start its end"))
 	}
 
-	served := make(chan struct{})
+	return &channel{cmd: cmd, stdin: stdin, questions: questions}, nil
+}
+
+func (c *channel) close() {
+	_ = c.stdin.Close()
+	_ = c.cmd.Wait()
+}
+
+// pasteChannel starts the machine's end of the image channel and answers it
+// from images. If that end goes while the session lasts (the machine was
+// restarted, the link broke for a while) it is started again. The returned
+// function ends it for good.
+func pasteChannel(argv []string, images paste.Clipboard) (func(), error) {
+	current, err := startChannel(argv)
+	if err != nil {
+		return nil, err
+	}
+
+	stop, stopped := make(chan struct{}), make(chan struct{})
 
 	go func() {
-		defer close(served)
+		defer close(stopped)
 
-		_ = paste.Serve(questions, stdin, images, secretIdle/3)
+		for {
+			served := make(chan struct{})
+
+			go func(c *channel) {
+				defer close(served)
+
+				_ = paste.Serve(c.questions, c.stdin, images, secretIdle/3)
+			}(current)
+
+			select {
+			case <-stop:
+				current.close()
+				<-served
+
+				return
+			case <-served:
+				current.close()
+			}
+
+			for current = nil; current == nil; {
+				select {
+				case <-stop:
+					return
+				case <-time.After(pasteRetry):
+				}
+
+				current, _ = startChannel(argv)
+			}
+		}
 	}()
 
 	return func() {
-		_ = stdin.Close()
-		_ = cmd.Wait()
-
-		<-served
+		close(stop)
+		<-stopped
 	}, nil
 }
