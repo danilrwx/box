@@ -54,6 +54,9 @@ type Machine struct {
 	Session string
 	Dir     string
 
+	// Images says programs on the machine may ask for the clipboard's image.
+	Images bool
+
 	// Sudo is set when reaching this machine runs a command under sudo on
 	// another one: that machine, and how to learn the password there.
 	Sudo *Sudo
@@ -513,6 +516,7 @@ func (t Target) finish(m Machine) (Machine, error) {
 
 	tmux := t.Tmux == nil || *t.Tmux
 	m.Dir = t.Dir
+	m.Images = t.Images == nil || *t.Images
 
 	if tmux {
 		m.Session = t.Session

@@ -13,7 +13,7 @@ clipboard. In any terminal.
 [![license](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![release](https://img.shields.io/github/v/release/danilrwx/box?label=release)](https://github.com/danilrwx/box/releases/latest)
 
-[Why](#why) · [Quick start](#quick-start) · [Targets](#targets) · [The clipboard](#the-clipboard) · [What is next](#what-is-next) · [Commands](#commands)
+[Why](#why) · [Quick start](#quick-start) · [Targets](#targets) · [The clipboard](#the-clipboard) · [Screenshots](#screenshots) · [What is next](#what-is-next) · [Commands](#commands)
 
 </div>
 
@@ -121,6 +121,7 @@ $ box ls
 | `pod`, `namespace`, `context` | the pod for `k8s`, and the kubectl context when it is not the current one |
 | `via` | another target to go through: the jump, or the `d8` command, runs there instead of on this computer |
 | `sudo`, `sudo_password` | on a target used in `via`: run the `d8` command there as root; the command on your computer that prints the password |
+| `images` | `false` to keep box's `xclip` and `wl-paste` off the machine |
 | `sync` | files under your home that box keeps the same on the machine: a path, or `from` and `to` for a different path there |
 | `secrets` | files that exist on the machine only while a session is open: the `path` there and the `command` here that prints it |
 | `ssh` | extra arguments for ssh |
@@ -280,6 +281,23 @@ else passes through byte for byte. Two rules keep it safe:
 
 Nothing is installed on the machine for this.
 
+## Screenshots
+
+Take a screenshot on your computer and press Ctrl+V in a coding agent on the
+machine: the image is there. A program on a remote machine looks for an image
+with `xclip` or `wl-paste`, finds no clipboard and gives up. box puts scripts
+under those two names into `~/.local/bin` on the machine, and while a session
+is open they ask your computer instead.
+
+- **Only images, only when asked.** The text on your clipboard is never given
+  to the machine, whatever it asks for: it may be a password.
+- **Nothing is replaced.** A tool of your own with one of those names stays.
+  Without a session the scripts hand over to the real program, if there is one.
+- `images: false` in a target keeps box from putting anything there.
+
+The machine needs `bash`, and `~/.local/bin` on the PATH, where Debian and
+Ubuntu put it once the directory exists.
+
 ## What is next
 
 `box` is young. This is what exists and what is designed
@@ -293,7 +311,7 @@ Nothing is installed on the machine for this.
 | ✅ | machine types: `ssh`, `lima`, `d8`, `docker`, `podman`, `k8s`; a target reached through another (`via`) |
 | ✅ | files kept in step on the machine (`sync`): certificates, host lists |
 | ✅ | secrets from your password manager, on the machine for the session only |
-| ⏳ | screenshots: paste an image from your clipboard into an agent on the machine |
+| ✅ | screenshots: paste an image from your clipboard into an agent on the machine |
 | ⏳ | links: `xdg-open` on the machine opens your browser, `localhost` logins included |
 | ⏳ | ports: a web UI started on the machine answers on your `localhost` |
 | ⏳ | credentials on demand: API keys, Git, the GPG agent, never written anywhere |

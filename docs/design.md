@@ -206,7 +206,7 @@ is not needed.
 | Feature | How |
 |---|---|
 | Clipboard from the machine | OSC 52 caught in the terminal stream; shims for `xclip`, `wl-copy`, `xsel`, `pbcopy` |
-| Images to the machine | the `xclip` / `wl-paste` shim asks the client for the image; a screenshots directory as the explicit fallback |
+| Images to the machine | scripts named `xclip` and `wl-paste` on the machine ask the client for the image |
 | Links | shims for `xdg-open`, `$BROWSER`, `sensible-browser`; a `localhost:PORT` link gets its port forwarded first |
 | Ports | from the config, and new listening ports on the machine are noticed and offered: a web UI under development opens at the same `localhost:PORT` on the client |
 | Files | `box cp` both ways |
@@ -237,6 +237,32 @@ program, and a connection only looks at them. Then:
 tmux stays the default: windows, panes, scrollback and a correct redraw come
 with it. The holder is for machines without tmux and for people who run tmux on
 their own computer and do not want a second one inside it.
+
+## Images from the client's clipboard
+
+A program on the machine that wants an image from the clipboard runs `xclip` or
+`wl-paste` (how Claude Code does it is under Verified). box puts one shell
+script under both names into `~/.local/bin` on the machine. While a session is
+open, a second ssh runs the machine's end of a channel: two named pipes in the
+runtime directory and a loop that carries a question to box and the answer
+back. The script asks through the pipes; without a live session it hands over
+to the real tool. All of it is shell, so nothing has to be installed.
+
+Why `~/.local/bin` and not a directory of our own put on the session's PATH:
+tmux starts a login shell in every pane, and a login shell's profile sets the
+PATH anew. That directory is the one the profile itself adds ahead of the
+system's.
+
+The channel answers two questions, "which types" and "the PNG", and nothing
+else. Text never leaves the client: a clipboard holds passwords, and a machine
+that could read it would only need to ask. This is the one place where the
+machine reads from the client at all.
+
+Tried against a real container over real ssh, with a stand-in for the client's
+clipboard that held an image and a password: the image arrived whole through
+both tools, and the request for text never reached the client's clipboard. Not
+yet tried: the real Claude Code pressing Ctrl+V, and the macOS reader
+(`osascript`, the clipboard as PNG).
 
 ## Credentials
 
@@ -341,7 +367,8 @@ internal/config      the YAML file, the types, a target resolved into a Machine
 internal/ssh         command lines for the system ssh; shell quoting
 internal/term        a command behind a pseudo-terminal of our own
 internal/osc         the stream filter that takes clipboard requests out
-internal/clipboard   this computer's clipboard program
+internal/clipboard   this computer's clipboard: text in, an image out
+internal/paste       the image channel: the machine's scripts and box's answers
 internal/version     what the release build stamps in
 ```
 

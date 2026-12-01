@@ -97,6 +97,11 @@ type Target struct {
 	// machine and are gone when the session ends or the connection is lost.
 	Secrets []SecretEntry `yaml:"secrets"`
 
+	// Images lets a program on the machine paste an image from this computer's
+	// clipboard, a screenshot into a coding agent. It is on unless set to false:
+	// box then puts no xclip and wl-paste of its own on the machine.
+	Images *bool `yaml:"images"`
+
 	// SSH are extra arguments for ssh, before the host.
 	SSH []string `yaml:"ssh"`
 
