@@ -638,7 +638,7 @@ func TestPodBehindSudo(t *testing.T) {
 	for _, want := range []string{
 		`ProxyCommand="${BOX_EXE:-box}" _proxy 'ssh' `,
 		`'-a' 'master.example.com' `,
-		`sudo -n kubectl --context staging -n team exec -i web-0 -c app -- /usr/sbin/sshd -i"`,
+		`sudo -n -i kubectl --context staging -n team exec -i web-0 -c app -- /usr/sbin/sshd -i"`,
 	} {
 		if !strings.Contains(proxy, want) {
 			t.Errorf("the ProxyCommand has no %s:\n%s", want, proxy)

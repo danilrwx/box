@@ -202,7 +202,7 @@ targets:
 		`ProxyCommand="${BOX_EXE:-box}" _proxy 'ssh' `,
 		`'-a' 'master.example.com' `,
 		`if ! sudo -n true 2>/dev/null; then printf \"%%s\\n\" \"\$p\" | sudo -S -p \"\" -v || exit 1; fi; `,
-		`sudo -n d8 v port-forward --stdio=true %h %p"`,
+		`sudo -n -i d8 v port-forward --stdio=true %h %p"`,
 	} {
 		if !strings.Contains(proxy, want) {
 			t.Errorf("the ProxyCommand has no %s:\n%s", want, proxy)
