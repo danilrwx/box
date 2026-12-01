@@ -58,6 +58,7 @@ type Filter struct {
 	state state
 	held  []byte // the sequence so far; written out if it turns out not to be ours
 	body  int    // where the payload starts in held
+	ready []byte // what this Write has for the terminal so far
 	err   error
 }
 
@@ -72,8 +73,12 @@ func NewFilter(out io.Writer, onCopy func(text []byte) bool) *Filter {
 }
 
 // Write never returns less than len(p) unless the terminal failed.
+//
+// The terminal gets one write for one of ours. A screen full of colours is
+// hundreds of escape sequences; handing them over one by one makes a terminal
+// draw half-finished frames, which the eye sees as flicker.
 func (f *Filter) Write(p []byte) (int, error) {
-	for rest := p; len(rest) > 0 && f.err == nil; {
+	for rest := p; len(rest) > 0; {
 		if f.state == ground {
 			rest = f.passUntilEscape(rest)
 
@@ -85,7 +90,7 @@ func (f *Filter) Write(p []byte) (int, error) {
 		}
 	}
 
-	if f.err != nil {
+	if f.send(); f.err != nil {
 		return 0, f.err
 	}
 
@@ -95,6 +100,7 @@ func (f *Filter) Write(p []byte) (int, error) {
 // Flush writes out a sequence the stream ended in the middle of.
 func (f *Filter) Flush() error {
 	f.release()
+	f.send()
 
 	return f.err
 }
@@ -208,11 +214,15 @@ func (f *Filter) finish(encoded []byte) {
 }
 
 func (f *Filter) write(p []byte) {
-	if len(p) == 0 || f.err != nil {
-		return
+	f.ready = append(f.ready, p...)
+}
+
+func (f *Filter) send() {
+	if len(f.ready) > 0 && f.err == nil {
+		_, f.err = f.out.Write(f.ready)
 	}
 
-	_, f.err = f.out.Write(p)
+	f.ready = f.ready[:0]
 }
 
 func decode(encoded []byte) ([]byte, bool) {
