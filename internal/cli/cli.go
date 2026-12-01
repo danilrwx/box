@@ -1,17 +1,3 @@
-// Copyright 2026 Daniil Antoshin
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 // Package cli is the command surface of box.
 package cli
 
@@ -27,6 +13,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	ucli "github.com/urfave/cli/v3"
+
 	"github.com/danilrwx/box/internal/clipboard"
 	"github.com/danilrwx/box/internal/config"
 	"github.com/danilrwx/box/internal/osc"
@@ -34,19 +22,6 @@ import (
 	"github.com/danilrwx/box/internal/term"
 	"github.com/danilrwx/box/internal/version"
 )
-
-const usage = `box leads to the machine you work on.
-
-  box                   the session on the default target
-  box TARGET            the session on that target, or on any host ssh knows
-  box TARGET SESSION    another tmux session there
-  box ls                the configured targets
-  box up TARGET         bring the machine up
-  box down TARGET       stop it
-  box version
-
-Targets live in %s.
-`
 
 // App is box with its edges to the world exposed, so tests can stand in for
 // them.
@@ -61,6 +36,9 @@ type App struct {
 	Attach func(argv []string, onCopy func(text []byte) bool) (int, error)
 	// Local runs a shell line on this computer.
 	Local func(line string) error
+
+	// code is what the session on the machine exited with.
+	code int
 }
 
 // Main runs box for the real world and returns the exit code.
@@ -80,50 +58,105 @@ func Main() int {
 
 // Run executes one command line.
 func (a *App) Run(args []string) int {
-	code, err := a.run(args)
-	if err != nil {
+	a.code = 0
+
+	if err := a.command().Run(context.Background(), append([]string{"box"}, args...)); err != nil {
 		fmt.Fprintf(a.Stderr, "box: %v\n", err)
 
 		return 1
 	}
 
-	return code
+	return a.code
 }
 
-func (a *App) run(args []string) (int, error) {
+// command describes box to urfave/cli. A word that is not one of the commands
+// below is a target: that is the root action.
+func (a *App) command() *ucli.Command {
+	path, _ := config.Path(a.Getenv)
+
+	target := func(name, usage string) *ucli.Command {
+		return &ucli.Command{
+			Name:          name,
+			Usage:         usage,
+			ArgsUsage:     "TARGET",
+			ShellComplete: a.completeTargets,
+			Action: func(_ context.Context, cmd *ucli.Command) error {
+				return a.power(name, cmd.Args().Slice())
+			},
+		}
+	}
+
+	return &ucli.Command{
+		Name:      "box",
+		Usage:     "one command to the machine you work on",
+		UsageText: "box [TARGET [SESSION]]\nbox COMMAND",
+		Description: "box attaches to your tmux session on a machine and brings what you copy there\n" +
+			"to this computer's clipboard. A TARGET is described in " + path + ",\n" +
+			"or is any host ssh knows.",
+		Version:               version.Version,
+		Writer:                a.Stdout,
+		ErrWriter:             a.Stderr,
+		EnableShellCompletion: true,
+		ShellComplete: func(ctx context.Context, cmd *ucli.Command) {
+			ucli.DefaultRootCommandComplete(ctx, cmd)
+			a.completeTargets(ctx, cmd)
+		},
+		// An error is ours to print and to turn into an exit code.
+		ExitErrHandler: func(context.Context, *ucli.Command, error) {},
+		OnUsageError: func(_ context.Context, _ *ucli.Command, err error, _ bool) error {
+			return err
+		},
+		Action: func(_ context.Context, cmd *ucli.Command) error {
+			return a.session(cmd.Args().Slice())
+		},
+		Commands: []*ucli.Command{
+			{
+				Name:    "ls",
+				Aliases: []string{"list"},
+				Usage:   "the configured targets",
+				Action: func(_ context.Context, cmd *ucli.Command) error {
+					return a.list(cmd.Args().Slice())
+				},
+			},
+			target("up", "bring the machine up"),
+			target("down", "stop it"),
+			{
+				Name:  "version",
+				Usage: "the version of box",
+				Action: func(context.Context, *ucli.Command) error {
+					fmt.Fprintln(a.Stdout, "box", version.Version)
+
+					return nil
+				},
+			},
+		},
+	}
+}
+
+// file reads the configuration.
+func (a *App) file() (*config.File, string, error) {
 	path, err := config.Path(a.Getenv)
 	if err != nil {
-		return 0, err
-	}
-
-	var command string
-	if len(args) > 0 {
-		command = args[0]
-	}
-
-	switch command {
-	case "help", "-h", "--help":
-		fmt.Fprintf(a.Stdout, usage, path)
-
-		return 0, nil
-	case "version", "--version":
-		fmt.Fprintln(a.Stdout, "box", version.Version)
-
-		return 0, nil
+		return nil, "", err
 	}
 
 	file, err := load(path)
 	if err != nil {
-		return 0, fmt.Errorf("%s: %w", path, err)
+		return nil, "", fmt.Errorf("%s: %w", path, err)
 	}
 
-	switch command {
-	case "ls", "list":
-		return 0, a.list(file, args[1:])
-	case "up", "down":
-		return 0, a.power(file, command, args[1:])
-	default:
-		return a.session(file, path, args)
+	return file, path, nil
+}
+
+// completeTargets offers the configured targets to the shell.
+func (a *App) completeTargets(context.Context, *ucli.Command) {
+	file, _, err := a.file()
+	if err != nil {
+		return
+	}
+
+	for _, name := range file.Names() {
+		fmt.Fprintln(a.Stdout, name)
 	}
 }
 
@@ -137,9 +170,14 @@ func load(path string) (*config.File, error) {
 	return file, err
 }
 
-func (a *App) list(file *config.File, args []string) error {
+func (a *App) list(args []string) error {
 	if len(args) > 0 {
 		return errors.New("ls takes no arguments")
+	}
+
+	file, _, err := a.file()
+	if err != nil {
+		return err
 	}
 
 	fallback, _ := file.DefaultName()
@@ -164,9 +202,14 @@ func (a *App) list(file *config.File, args []string) error {
 	return table.Flush()
 }
 
-func (a *App) power(file *config.File, command string, args []string) error {
+func (a *App) power(command string, args []string) error {
 	if len(args) != 1 {
 		return fmt.Errorf("usage: box %s TARGET", command)
+	}
+
+	file, _, err := a.file()
+	if err != nil {
+		return err
 	}
 
 	machine, err := file.Machine(args[0])
@@ -186,46 +229,50 @@ func (a *App) power(file *config.File, command string, args []string) error {
 	return a.Local(line)
 }
 
-func (a *App) session(file *config.File, path string, args []string) (int, error) {
+func (a *App) session(args []string) error {
 	if len(args) > 2 {
-		return 0, errors.New("usage: box [TARGET [SESSION]]")
+		return errors.New("usage: box [TARGET [SESSION]]")
+	}
+
+	file, path, err := a.file()
+	if err != nil {
+		return err
 	}
 
 	var name string
 
 	if len(args) > 0 {
 		name = args[0]
-	} else {
-		var err error
-		if name, err = file.DefaultName(); err != nil {
-			return 0, fmt.Errorf("%w\n\nTry \"box HOST\" with a host from ~/.ssh/config, or describe targets in %s", err, path)
-		}
+	} else if name, err = file.DefaultName(); err != nil {
+		return fmt.Errorf("%w\n\nTry \"box HOST\" with a host from ~/.ssh/config, or describe targets in %s", err, path)
 	}
 
 	machine, err := file.Machine(name)
 	if err != nil {
-		return 0, err
+		return err
 	}
 
 	session := machine.Session
 
 	if len(args) == 2 {
 		if session == "" {
-			return 0, fmt.Errorf("target %q has tmux = false: there are no sessions to name", name)
+			return fmt.Errorf("target %q has tmux = false: there are no sessions to name", name)
 		}
 
 		if session = args[1]; !config.ValidSession(session) {
-			return 0, fmt.Errorf("session %q: letters, digits, - and _", session)
+			return fmt.Errorf("session %q: letters, digits, - and _", session)
 		}
 	}
 
 	if machine.Start != "" {
 		if err := a.Local(machine.Start); err != nil {
-			return 0, fmt.Errorf("bringing %q up: %w", name, err)
+			return fmt.Errorf("bringing %q up: %w", name, err)
 		}
 	}
 
-	return a.Attach(ssh.Attach(machine, a.Getenv("HOME"), session), a.copier())
+	a.code, err = a.Attach(ssh.Attach(machine, a.Getenv("HOME"), session), a.copier())
+
+	return err
 }
 
 // copier puts what the machine copies on this computer's clipboard. Without a
