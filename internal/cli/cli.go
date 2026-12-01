@@ -285,7 +285,7 @@ func (a *App) session(args []string) error {
 
 	if len(args) == 2 {
 		if session == "" {
-			return fmt.Errorf("target %q has tmux = false: there are no sessions to name", name)
+			return fmt.Errorf("target %q has tmux: false, so there are no sessions to name", name)
 		}
 
 		if session = args[1]; !config.ValidSession(session) {

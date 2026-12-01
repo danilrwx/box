@@ -31,17 +31,16 @@ import (
 )
 
 const targets = `
-default = "vm"
+default: vm
 
-[target.vm]
-preset = "lima"
-
-[target.xeon]
-dir = "~/w"
-
-[target.plain]
-host = "plain.example.com"
-tmux = false
+targets:
+  vm:
+    preset: lima
+  xeon:
+    dir: ~/w
+  plain:
+    host: plain.example.com
+    tmux: false
 `
 
 // world is a box whose ssh and shell only write down what they were asked.
@@ -63,7 +62,7 @@ func newWorld(t *testing.T, configuration string) *world {
 	t.Helper()
 
 	dir := t.TempDir()
-	env := map[string]string{"HOME": "/home/d", "BOX_CONFIG": filepath.Join(dir, "config.toml"), "DISPLAY": ":0"}
+	env := map[string]string{"HOME": "/home/d", "BOX_CONFIG": filepath.Join(dir, "config.yaml"), "DISPLAY": ":0"}
 
 	if configuration != "" {
 		if err := os.WriteFile(env["BOX_CONFIG"], []byte(configuration), 0o600); err != nil {
@@ -210,8 +209,8 @@ func TestRefusals(t *testing.T) {
 		args          []string
 		problem       string
 	}{
-		{"a broken configuration", "[target.a]\nhots = 1", []string{"a"}, "unknown key"},
-		{"a session where there is no tmux", targets, []string{"plain", "api"}, "tmux = false"},
+		{"a broken configuration", "targets: {a: {hots: 1}}", []string{"a"}, "field hots not found"},
+		{"a session where there is no tmux", targets, []string{"plain", "api"}, "tmux: false"},
 		{"a session name for the shell to chew on", targets, []string{"xeon", "a;b"}, "session"},
 		{"an option box does not have", targets, []string{"-oProxyCommand=x"}, "flag provided but not defined"},
 		{"an option smuggled in as a target", targets, []string{"--", "-oProxyCommand=x"}, "no target"},
@@ -291,7 +290,7 @@ func TestList(t *testing.T) {
 
 func TestHelpAndVersionNeedNoConfiguration(t *testing.T) {
 	for _, arg := range []string{"help", "--help", "-h", "version"} {
-		w := newWorld(t, "this is not TOML")
+		w := newWorld(t, "this: [is not: a configuration")
 
 		if code := w.app.Run([]string{arg}); code != 0 || !strings.Contains(w.out.String(), "box") {
 			t.Errorf("box %s: exit %d, %q %q", arg, code, w.out.String(), w.err.String())
@@ -340,7 +339,7 @@ func TestCompletionOffersTheTargets(t *testing.T) {
 // What is made on this computer and needed on the machine: sent when the
 // session opens, and again when it changes while the session is open.
 func TestSyncKeepsTheFilesInStep(t *testing.T) {
-	w := newWorld(t, "[target.xeon]\nsync = ['~/.ssh/hosts', '~/.ssh/id-cert.pub', '~/.ssh/later']")
+	w := newWorld(t, "targets: {xeon: {sync: [~/.ssh/hosts, ~/.ssh/id-cert.pub, ~/.ssh/later]}}")
 	w.files = map[string]string{"/home/d/.ssh/hosts": "one", "/home/d/.ssh/id-cert.pub": "cert 1"}
 
 	pushed := func() []string {
@@ -393,7 +392,7 @@ func TestSyncKeepsTheFilesInStep(t *testing.T) {
 // and let go after it. One that cannot be had is said so, and the session
 // still opens.
 func TestSecretsAreHeldForTheSession(t *testing.T) {
-	w := newWorld(t, "[target.xeon.secrets]\n'~/.netrc' = 'pass show netrc'\n'~/.config/gh/token' = 'fail'\n'~/.aws/key' = 'gopass show aws'")
+	w := newWorld(t, "targets:\n  xeon:\n    secrets:\n      ~/.netrc: pass show netrc\n      ~/.config/gh/token: fail\n      ~/.aws/key: gopass show aws")
 
 	if code := w.app.Run([]string{"xeon"}); code != 0 {
 		t.Fatal(w.err.String())

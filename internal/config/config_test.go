@@ -24,29 +24,30 @@ import (
 )
 
 const example = `
-default = "vm"
+default: vm
 
-[target.vm]
-preset = "lima"
-dir = "~/w"
+targets:
+  vm:
+    preset: lima
+    dir: ~/w
 
-[target.xeon]
+  xeon:
 
-[target.build]
-host = "build.example.com"
-user = "dev"
-agent = true
-ssh = ["-J", "jump"]
-session = "main"
-start = "wake build"
+  build:
+    host: build.example.com
+    user: dev
+    agent: true
+    ssh: ["-J", "jump"]
+    session: main
+    start: wake build
 
-[target.cluster]
-preset = "d8"
-vm = "dev"
-namespace = "danil"
-user = "cloud"
-agent = false
-tmux = false
+  cluster:
+    preset: d8
+    vm: dev
+    namespace: danil
+    user: cloud
+    agent: false
+    tmux: false
 `
 
 func TestMachine(t *testing.T) {
@@ -117,23 +118,21 @@ func TestAHostNeedsNoConfiguration(t *testing.T) {
 // keeps only ssh.
 func TestVia(t *testing.T) {
 	file, err := config.Parse(`
-[target.vm]
-preset = "lima"
-
-[target.jump]
-host = "jump.example.com"
-
-[target.cluster]
-preset = "d8"
-vm = "dev"
-namespace = "danil"
-user = "cloud"
-agent = true
-via = "vm"
-
-[target.inner]
-host = "10.0.0.5"
-via = "jump"
+targets:
+  vm:
+    preset: lima
+  jump:
+    host: jump.example.com
+  cluster:
+    preset: d8
+    vm: dev
+    namespace: danil
+    user: cloud
+    agent: true
+    via: vm
+  inner:
+    host: 10.0.0.5
+    via: jump
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +170,7 @@ via = "jump"
 }
 
 func TestSync(t *testing.T) {
-	file, err := config.Parse("[target.a]\nsync = ['~/.ssh/flint_config', '~/.ssh/id_ed25519-cert.pub']")
+	file, err := config.Parse("targets: {a: {sync: [~/.ssh/flint_config, ~/.ssh/id_ed25519-cert.pub]}}")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +186,7 @@ func TestSync(t *testing.T) {
 }
 
 func TestSecrets(t *testing.T) {
-	file, err := config.Parse("[target.a.secrets]\n'~/.netrc' = 'pass show work/netrc'\n'~/.config/gh/token' = 'gopass show -o gh'")
+	file, err := config.Parse("targets:\n  a:\n    secrets:\n      ~/.netrc: pass show work/netrc\n      ~/.config/gh/token: gopass show -o gh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,9 +210,9 @@ func TestDefaultName(t *testing.T) {
 		name, text, want, problem string
 	}{
 		{"named", example, "vm", ""},
-		{"the only target", "[target.xeon]", "xeon", ""},
+		{"the only target", "targets: {xeon: }", "xeon", ""},
 		{"nothing configured", "", "", "no targets"},
-		{"several and no default", "[target.a]\n[target.b]", "", "no default"},
+		{"several and no default", "targets: {a: , b: }", "", "no default"},
 	}
 
 	for _, tt := range tests {
@@ -239,27 +238,28 @@ func TestParseRefuses(t *testing.T) {
 	tests := []struct {
 		name, text, problem string
 	}{
-		{"a misspelt key", "[target.a]\nhots = 'x'", `unknown key "target.a.hots"`},
-		{"a command as a name", "[target.ls]", "box command"},
-		{"an odd name", `[target."My Box"]`, "lower-case"},
-		{"an unknown preset", "[target.a]\npreset = 'vbox'", `preset "vbox"`},
-		{"a default that is not there", "default = 'b'\n[target.a]", "no such target"},
-		{"d8 without a namespace", "[target.a]\npreset = 'd8'\nvm = 'dev'", "vm and namespace"},
-		{"d8 names that would break the command", "[target.a]\npreset = 'd8'\nvm = 'a b'\nnamespace = 'n'", "vm and namespace"},
-		{"lima with a host", "[target.a]\npreset = 'lima'\nhost = 'x'", "instance only"},
-		{"ssh with an instance", "[target.a]\ninstance = 'x'", "lima and d8"},
-		{"a session with spaces", "[target.a]\nsession = 'a b'", "session"},
-		{"a session without tmux", "[target.a]\ntmux = false\nsession = 'a'", "need tmux"},
-		{"sync outside the home", "[target.a]\nsync = ['/etc/passwd']", "under the home"},
-		{"sync climbing out", "[target.a]\nsync = ['~/../x']", "under the home"},
-		{"sync of the home itself", "[target.a]\nsync = ['~/']", "under the home"},
-		{"a secret outside the home", "[target.a.secrets]\n'/etc/x' = 'pass show x'", "under the home"},
-		{"a secret with no command", "[target.a.secrets]\n'~/.netrc' = ' '", "no command"},
-		{"a file both synced and secret", "[target.a]\nsync = ['~/.netrc']\n[target.a.secrets]\n'~/.netrc' = 'pass show x'", "both in sync and in secrets"},
-		{"via nowhere", "[target.a]\nvia = 'b'", "no such target"},
-		{"via a chain", "[target.a]\nvia = 'b'\n[target.b]\nvia = 'c'\n[target.c]", "not a chain"},
-		{"via for a local VM", "[target.a]\npreset = 'lima'\nvia = 'b'\n[target.b]", "ssh and d8 presets"},
-		{"broken TOML", "[target.a", "toml"},
+		{"a misspelt key", "targets: {a: {hots: x}}", "field hots not found"},
+		{"a command as a name", "targets: {ls: }", "box command"},
+		{"an odd name", "targets: {My Box: }", "lower-case"},
+		{"an unknown preset", "targets: {a: {preset: vbox}}", `preset "vbox"`},
+		{"a default that is not there", "default: b\ntargets: {a: }", "no such target"},
+		{"d8 without a namespace", "targets: {a: {preset: d8, vm: dev}}", "vm and namespace"},
+		{"d8 names that would break the command", "targets: {a: {preset: d8, vm: a b, namespace: n}}", "vm and namespace"},
+		{"lima with a host", "targets: {a: {preset: lima, host: x}}", "instance only"},
+		{"ssh with an instance", "targets: {a: {instance: x}}", "lima and d8"},
+		{"a session with spaces", "targets: {a: {session: a b}}", "session"},
+		{"a session without tmux", "targets: {a: {tmux: false, session: a}}", "need tmux"},
+		{"sync outside the home", "targets: {a: {sync: [/etc/passwd]}}", "under the home"},
+		{"sync climbing out", "targets: {a: {sync: [~/../x]}}", "under the home"},
+		{"sync of the home itself", "targets: {a: {sync: [~/]}}", "under the home"},
+		{"a secret outside the home", "targets: {a: {secrets: {/etc/x: pass show x}}}", "under the home"},
+		{"a secret with no command", "targets: {a: {secrets: {~/.netrc: ' '}}}", "no command"},
+		{"a file both synced and secret", "targets: {a: {sync: [~/.netrc], secrets: {~/.netrc: pass show x}}}", "both in sync and in secrets"},
+		{"via nowhere", "targets: {a: {via: b}}", "no such target"},
+		{"via a chain", "targets: {a: {via: b}, b: {via: c}, c: }", "not a chain"},
+		{"via for a local VM", "targets: {a: {preset: lima, via: b}, b: }", "ssh and d8 presets"},
+		{"broken YAML", "targets: {a: ", "yaml"},
+		{"a list where targets go", "targets: [a, b]", "yaml"},
 	}
 
 	for _, tt := range tests {
@@ -281,9 +281,9 @@ func TestPath(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		{map[string]string{"BOX_CONFIG": "/etc/box.toml", "HOME": "/home/d"}, "/etc/box.toml"},
-		{map[string]string{"XDG_CONFIG_HOME": "/cfg", "HOME": "/home/d"}, filepath.Join("/cfg", "box", "config.toml")},
-		{map[string]string{"HOME": "/home/d"}, filepath.Join("/home/d", ".config", "box", "config.toml")},
+		{map[string]string{"BOX_CONFIG": "/etc/box.yaml", "HOME": "/home/d"}, "/etc/box.yaml"},
+		{map[string]string{"XDG_CONFIG_HOME": "/cfg", "HOME": "/home/d"}, filepath.Join("/cfg", "box", "config.yaml")},
+		{map[string]string{"HOME": "/home/d"}, filepath.Join("/home/d", ".config", "box", "config.yaml")},
 		{nil, ""},
 	}
 
@@ -296,7 +296,7 @@ func TestPath(t *testing.T) {
 }
 
 func TestLoad(t *testing.T) {
-	if _, err := config.Load(filepath.Join(t.TempDir(), "missing.toml")); err == nil {
+	if _, err := config.Load(filepath.Join(t.TempDir(), "missing.yaml")); err == nil {
 		t.Error("a missing file was accepted")
 	}
 }

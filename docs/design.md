@@ -34,32 +34,23 @@ box setup TARGET     # copy and run your setup script (planned)
 box cp, box mount, box forward   # planned
 ```
 
-Targets live in one TOML file:
+Targets live in one YAML file:
 
-```toml
-default = "vm"
+```yaml
+default: vm
 
-[target.vm]            # a VM on this computer
-backend = "lima"
-template = "~/dotfiles/vm/lima.yaml"
+targets:
+  vm:                  # a VM on this computer
+    preset: lima
 
-[target.xeon]          # just a host
-backend = "ssh"
-host = "xeon"          # a name from ~/.ssh/config
+  xeon:                # just a host from ~/.ssh/config
 
-[target.xeon-vm]       # a VM on that host
-backend = "lima"
-on = "xeon"
-
-[target.xeon-vm.setup]
-copy = "~/dotfiles"
-run = "./install"
-
-[target.cluster-vm]    # a VM in Deckhouse Virtualization
-backend = "d8"
-vm = "dev"
-namespace = "danil"
-user = "cloud"
+  cluster:             # a VM in Deckhouse Virtualization
+    preset: d8
+    vm: dev
+    namespace: danil
+    user: cloud
+    via: vm            # reached from the VM, which has d8
 ```
 
 ## Parts
@@ -91,12 +82,13 @@ A target needs one thing: what to put in front of `ssh` to reach it. That is an
 ordinary SSH option, so nothing above knows what kind of machine it is. Starting
 and stopping are optional commands in the target, run as they are:
 
-```toml
-[target.vm]
-ssh_config = "~/.lima/default/ssh.config"
-host = "lima-default"
-start = "limactl start default"
-stop = "limactl stop default"
+```yaml
+targets:
+  vm:
+    host: lima-default
+    ssh: ["-F", "~/.lima/default/ssh.config"]
+    start: limactl start default
+    stop: limactl stop default
 ```
 
 A backend is then a preset that fills these in from a shorter description:
@@ -118,7 +110,7 @@ The aim is a client with nothing on it but `box` and `ssh`. A preset that needs 
 tool breaks that: `d8` needs its binary and a kubeconfig (not `kubectl`: it
 speaks to the API itself), `lima` needs Lima.
 
-`via = "TARGET"` moves the reaching to another target. The line that gets to the
+`via: TARGET` moves the reaching to another target. The line that gets to the
 machine (`ssh -W` for a host, the `d8` command for a cluster VM) is run on that
 target over ssh, as this target's ProxyCommand. The tool and its credentials
 stay on a machine that has them anyway; the machine in the middle is brought up
@@ -298,7 +290,7 @@ The machine is trusted less than the client.
 cmd/box              main: nothing but the exit code
 internal/cli         the command surface (urfave/cli); its edges to the world
                      are fields, so tests replace ssh and the shell
-internal/config      the TOML file, the presets, a target resolved into a Machine
+internal/config      the YAML file, the presets, a target resolved into a Machine
 internal/ssh         command lines for the system ssh; shell quoting
 internal/term        a command behind a pseudo-terminal of our own
 internal/osc         the stream filter that takes clipboard requests out
