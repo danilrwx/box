@@ -42,13 +42,14 @@ type File struct {
 	Targets map[string]Target `yaml:"targets"`
 }
 
-// Target describes one machine. A preset fills in what its kind of machine
+// Target describes one machine. Its type fills in what that kind of machine
 // always needs; every field below overrides it.
 type Target struct {
-	// Preset is "ssh" (the default), "lima" or "d8".
-	Preset string `yaml:"preset"`
+	// Type is the kind of machine: "ssh" (the default) for a host, "lima" for a
+	// Lima VM on this computer, "d8" for a VM in Deckhouse Virtualization.
+	Type string `yaml:"type"`
 
-	// Host is what ssh is given. For the ssh preset it defaults to the target's
+	// Host is what ssh is given. For the ssh type it defaults to the target's
 	// name, so a host from ~/.ssh/config needs no fields at all.
 	Host string `yaml:"host"`
 	User string `yaml:"user"`
@@ -65,10 +66,10 @@ type Target struct {
 	Via string `yaml:"via"`
 
 	// Sync are files under this computer's home that box keeps the same on the
-	// machine, at the same path under the home there: when a session opens and
-	// whenever one changes while it is open. For what is made here and needed
-	// there: a signed SSH certificate, a list of hosts.
-	Sync []string `yaml:"sync"`
+	// machine: when a session opens and whenever one changes while it is open.
+	// For what is made here and needed there: a signed SSH certificate, a list
+	// of hosts. An entry is a path, the same on both sides, or "here: there".
+	Sync []SyncEntry `yaml:"sync"`
 
 	// Secrets are files that exist on the machine only while a session is open:
 	// the path under the home there, and the command on this computer that
@@ -188,6 +189,26 @@ func (f *File) check() error {
 		if _, ok := f.Targets[f.Default]; !ok {
 			return fmt.Errorf("default: %q: there is no such target", f.Default)
 		}
+	}
+
+	return nil
+}
+
+// SyncEntry is one line of sync: a path, or a path here and another one there.
+type SyncEntry struct {
+	Here, There string
+}
+
+// UnmarshalYAML reads "~/file" or "~/here: ~/there".
+func (e *SyncEntry) UnmarshalYAML(node *yaml.Node) error {
+	switch {
+	case node.Kind == yaml.ScalarNode:
+		e.Here, e.There = node.Value, node.Value
+	case node.Kind == yaml.MappingNode && len(node.Content) == 2 &&
+		node.Content[0].Kind == yaml.ScalarNode && node.Content[1].Kind == yaml.ScalarNode:
+		e.Here, e.There = node.Content[0].Value, node.Content[1].Value
+	default:
+		return fmt.Errorf(`line %d: a sync entry is a path, or "here: there"`, node.Line)
 	}
 
 	return nil

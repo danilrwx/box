@@ -32,7 +32,7 @@ type syncer struct {
 	app     *App
 	machine config.Machine
 	home    string
-	sent    map[string][]byte // what the machine has, by path
+	sent    map[string][]byte // what the machine has, by its path there
 }
 
 func (a *App) syncer(machine config.Machine) *syncer {
@@ -45,27 +45,27 @@ func (a *App) syncer(machine config.Machine) *syncer {
 func (s *syncer) once() error {
 	var problems []error
 
-	for _, rel := range s.machine.Sync {
-		content, err := s.app.ReadFile(filepath.Join(s.home, rel))
+	for _, file := range s.machine.Sync {
+		content, err := s.app.ReadFile(filepath.Join(s.home, file.Here))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 
 		if err == nil {
-			if last, ok := s.sent[rel]; ok && bytes.Equal(last, content) {
+			if last, ok := s.sent[file.There]; ok && bytes.Equal(last, content) {
 				continue
 			}
 
-			err = s.app.Push(ssh.Write(s.machine, s.home, rel), content)
+			err = s.app.Push(ssh.Write(s.machine, s.home, file.There), content)
 		}
 
 		if err != nil {
-			problems = append(problems, fmt.Errorf("sync ~/%s: %w", rel, err))
+			problems = append(problems, fmt.Errorf("sync ~/%s: %w", file.Here, err))
 
 			continue
 		}
 
-		s.sent[rel] = content
+		s.sent[file.There] = content
 	}
 
 	return errors.Join(problems...)

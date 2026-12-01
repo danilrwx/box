@@ -212,7 +212,7 @@ func (a *App) list(args []string) error {
 	fallback, _ := file.DefaultName()
 
 	table := tabwriter.NewWriter(a.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "  TARGET\tPRESET\tSSH")
+	fmt.Fprintln(table, "  TARGET\tTYPE\tMACHINE")
 
 	for _, name := range file.Names() {
 		machine, err := file.Machine(name)
@@ -225,7 +225,7 @@ func (a *App) list(args []string) error {
 			mark = "*"
 		}
 
-		fmt.Fprintf(table, "%s %s\t%s\t%s\n", mark, name, machine.Preset, machine.Destination)
+		fmt.Fprintf(table, "%s %s\t%s\t%s\n", mark, name, machine.Type, machine.Label)
 	}
 
 	return table.Flush()

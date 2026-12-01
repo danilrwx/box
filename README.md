@@ -82,7 +82,8 @@ default: vm
 
 targets:
   vm:                    # a Lima VM on this computer, started if it is not running
-    preset: lima
+    type: lima
+    instance: default    # which Lima VM
     dir: ~/w
 
   server:                # a host; its name is all ssh needs
@@ -94,30 +95,30 @@ targets:
     ssh: ["-J", "jump"]  # anything else ssh should hear
 
   cluster:               # a VM in Deckhouse Virtualization
-    preset: d8
+    type: d8
     vm: dev
-    namespace: danil
+    namespace: team
     user: cloud
 ```
 
 ```console
 $ box                    # the default target
 $ box ls
-  TARGET   PRESET  SSH
-  build    ssh     dev@build.example.com
-  cluster  d8      cloud@dev.danil
-  server   ssh     server
-* vm       lima    lima-default
+  TARGET   TYPE  MACHINE
+  build    ssh   host build.example.com
+  cluster  d8    VM dev in namespace team
+  server   ssh   host server
+* vm       lima  Lima instance default
 ```
 
 | Key | What it does |
 |---|---|
-| `preset` | `ssh` (the default), `lima` or `d8` |
+| `type` | what kind of machine: `ssh` (the default) for a host, `lima` for a Lima VM on this computer, `d8` for a VM in Deckhouse Virtualization |
 | `host`, `user` | where ssh goes; `host` defaults to the target's name |
-| `instance` | the Lima instance, `default` when left out |
+| `instance` | which Lima VM, by its name in `limactl list`; `default` when left out |
 | `vm`, `namespace` | the virtual machine for `d8` |
 | `via` | another target to go through: the jump, or the `d8` command, runs there instead of on this computer |
-| `sync` | files under your home that box keeps the same on the machine |
+| `sync` | files under your home that box keeps the same on the machine; `here: there` puts one at another path |
 | `secrets` | files that exist on the machine only while a session is open |
 | `ssh` | extra arguments for ssh |
 | `agent` | `true` forwards the SSH agent, `false` forbids it; unset leaves it to ssh |
@@ -137,15 +138,15 @@ Installing and registering that tool on every machine is the wrong answer.
 ```yaml
 targets:
   vm:
-    preset: lima
+    type: lima
     agent: true
     sync:
       - ~/.ssh/id_ed25519-cert.pub
-      - ~/.ssh/work_hosts
+      - ~/.ssh/work_hosts: ~/.ssh/config.d/work   # here: there
 ```
 
-They are copied to the same path under the home on the machine when a session
-opens, and again whenever they change while it is open. The private key never
+They are copied to the same path under the home on the machine, or to the one
+you name, when a session opens, and again whenever they change while it is open. The private key never
 travels: ssh on the machine uses the certificate with the key in your forwarded
 agent. Do not list secrets here; a synced file is a file on the machine.
 
@@ -181,12 +182,12 @@ on your laptop. With `via`, the command runs on a machine that already has them:
 ```yaml
 targets:
   vm:
-    preset: lima
+    type: lima
 
   cluster:
-    preset: d8
+    type: d8
     vm: dev
-    namespace: danil
+    namespace: team
     user: cloud
     via: vm              # d8 and the kubeconfig stay in the VM
 ```
@@ -221,7 +222,7 @@ Nothing is installed on the machine for this.
 | ✅ | sessions in tmux, named and default targets, hosts without configuration |
 | ✅ | the clipboard from the machine, in any terminal |
 | ✅ | one kept connection per machine |
-| ✅ | presets: `ssh`, `lima`, `d8`; a target reached through another (`via`) |
+| ✅ | machine types: `ssh`, `lima`, `d8`; a target reached through another (`via`) |
 | ✅ | files kept in step on the machine (`sync`): certificates, host lists |
 | ✅ | secrets from your password manager, on the machine for the session only |
 | ⏳ | screenshots: paste an image from your clipboard into an agent on the machine |

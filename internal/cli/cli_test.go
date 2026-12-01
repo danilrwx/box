@@ -35,7 +35,7 @@ default: vm
 
 targets:
   vm:
-    preset: lima
+    type: lima
   server:
     dir: ~/w
   plain:
@@ -277,10 +277,10 @@ func TestList(t *testing.T) {
 	}
 
 	want := strings.Join([]string{
-		"  TARGET  PRESET  SSH",
-		"  plain   ssh     plain.example.com",
-		"  server  ssh     server",
-		"* vm      lima    lima-default",
+		"  TARGET  TYPE  MACHINE",
+		"  plain   ssh   host plain.example.com",
+		"  server  ssh   host server",
+		"* vm      lima  Lima instance default",
 		"",
 	}, "\n")
 	if w.out.String() != want {
@@ -339,7 +339,7 @@ func TestCompletionOffersTheTargets(t *testing.T) {
 // What is made on this computer and needed on the machine: sent when the
 // session opens, and again when it changes while the session is open.
 func TestSyncKeepsTheFilesInStep(t *testing.T) {
-	w := newWorld(t, "targets: {server: {sync: [~/.ssh/hosts, ~/.ssh/id-cert.pub, ~/.ssh/later]}}")
+	w := newWorld(t, "targets: {server: {sync: [{~/.ssh/hosts: ~/.ssh/config.d/hosts}, ~/.ssh/id-cert.pub, ~/.ssh/later]}}")
 	w.files = map[string]string{"/home/d/.ssh/hosts": "one", "/home/d/.ssh/id-cert.pub": "cert 1"}
 
 	pushed := func() []string {
@@ -378,7 +378,7 @@ func TestSyncKeepsTheFilesInStep(t *testing.T) {
 	sort.Strings(got[2:])
 
 	want := []string{
-		`"$HOME"/'.ssh/hosts' = one`,
+		`"$HOME"/'.ssh/config.d/hosts' = one`,
 		`"$HOME"/'.ssh/id-cert.pub' = cert 1`,
 		`"$HOME"/'.ssh/id-cert.pub' = cert 2`,
 		`"$HOME"/'.ssh/later' = new`,

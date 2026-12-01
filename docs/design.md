@@ -1,7 +1,7 @@
 # Design
 
 Status: the first step of [Order of work](#order-of-work) exists: the client, the
-`ssh`, `lima` and `d8` presets, the pseudo-terminal and the clipboard through
+`ssh`, `lima` and `d8` types, the pseudo-terminal and the clipboard through
 OSC 52. Everything else here is design. What was checked, and how, is in
 [Verified](#verified); what was not is in [Open questions](#open-questions).
 
@@ -41,14 +41,14 @@ default: vm
 
 targets:
   vm:                  # a VM on this computer
-    preset: lima
+    type: lima
 
   server:                # just a host from ~/.ssh/config
 
   cluster:             # a VM in Deckhouse Virtualization
-    preset: d8
+    type: d8
     vm: dev
-    namespace: danil
+    namespace: team
     user: cloud
     via: vm            # reached from the VM, which has d8
 ```
@@ -91,9 +91,9 @@ targets:
     stop: limactl stop default
 ```
 
-A backend is then a preset that fills these in from a shorter description:
+A type fills these in from a shorter description:
 
-| Preset | The machine | Start and stop | How SSH reaches it |
+| Type | The machine | Start and stop | How SSH reaches it |
 |---|---|---|---|
 | `ssh` | any host | none | `~/.ssh/config`, jump hosts included |
 | `lima` | a VM on this computer, or `on` another host | `limactl` | Lima's own `ssh.config` |
@@ -106,7 +106,7 @@ connection, but a reconnect is only a new port-forward.
 
 ### What this computer has to have
 
-The aim is a client with nothing on it but `box` and `ssh`. A preset that needs a
+The aim is a client with nothing on it but `box` and `ssh`. A type that needs a
 tool breaks that: `d8` needs its binary and a kubeconfig (not `kubectl`: it
 speaks to the API itself), `lima` needs Lima.
 
@@ -123,7 +123,7 @@ computer by definition. A VM under Lima on another host is that host as the
 Talking to the Kubernetes API from `box` itself would remove `d8` too, at the
 price of the cluster's whole authentication zoo inside our binary. Not planned.
 
-Another hypervisor is one more preset, or no preset at all: three lines in the
+Another hypervisor is one more type, or no type at all: three lines in the
 config.
 
 ## Transport
@@ -290,7 +290,7 @@ The machine is trusted less than the client.
 cmd/box              main: nothing but the exit code
 internal/cli         the command surface (urfave/cli); its edges to the world
                      are fields, so tests replace ssh and the shell
-internal/config      the YAML file, the presets, a target resolved into a Machine
+internal/config      the YAML file, the types, a target resolved into a Machine
 internal/ssh         command lines for the system ssh; shell quoting
 internal/term        a command behind a pseudo-terminal of our own
 internal/osc         the stream filter that takes clipboard requests out
@@ -306,7 +306,7 @@ Each package knows one thing and depends downwards only: `cli` wires the rest,
 
 1. Client, `ssh` backend, pseudo-terminal, clipboard through OSC 52. Useful alone.
 2. The binary on the machine: shims, links, images, files.
-3. Credentials: agents, secrets on demand. The `lima` and `d8` presets.
+3. Credentials: agents, secrets on demand. 
 4. The session protocol and its carriers: TCP first, then QUIC.
 5. Noticing ports, mounting, the project page.
 

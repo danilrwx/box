@@ -26,10 +26,12 @@ import (
 	"github.com/danilrwx/box/internal/shell"
 )
 
-// Machine is a target with its preset applied: everything needed to reach it.
+// Machine is a target with its type applied: everything needed to reach it.
 type Machine struct {
-	Name   string
-	Preset string
+	Name string
+	Type string
+	// Label says in a few words which machine this is, for a person.
+	Label string
 
 	// Destination and SSHArgs are what ssh is given: ssh SSHArgs... Destination.
 	Destination string
@@ -46,10 +48,16 @@ type Machine struct {
 	Session string
 	Dir     string
 
-	// Sync are paths relative to the home, the same on both sides.
-	Sync []string
+	// Sync are the files to keep in step.
+	Sync []SyncFile
 	// Secrets are in the order of their paths.
 	Secrets []Secret
+}
+
+// SyncFile is a file under the home here and where it goes under the home
+// there.
+type SyncFile struct {
+	Here, There string
 }
 
 // Secret is a file for the time of a session: Path relative to the home on the
@@ -115,13 +123,13 @@ func (f *File) via(m *Machine, target Target) error {
 
 	var remote string
 
-	switch m.Preset {
+	switch m.Type {
 	case "ssh":
 		remote = reachHost
 	case "d8":
 		remote = shell.Quote(reachD8)
 	default:
-		return fmt.Errorf("via is for the ssh and d8 presets, not %q", m.Preset)
+		return fmt.Errorf("via is for the ssh and d8 types, not %q", m.Type)
 	}
 
 	words := []string{"ssh"}
@@ -136,7 +144,7 @@ func (f *File) via(m *Machine, target Target) error {
 
 	proxy := "ProxyCommand=" + shell.Join(words) + " " + remote
 
-	// The preset's own way in is replaced; what the target added stays.
+	// The type's own way in is replaced; what the target added stays.
 	args := []string{"-o", proxy}
 
 	for i := 0; i < len(m.SSHArgs); i++ {
@@ -151,6 +159,8 @@ func (f *File) via(m *Machine, target Target) error {
 
 	m.SSHArgs = args
 
+	m.Label += ", through " + target.Via
+
 	// The machine in the middle comes up first.
 	if hop.Start != "" {
 		if m.Start != "" {
@@ -164,16 +174,16 @@ func (f *File) via(m *Machine, target Target) error {
 }
 
 func (t Target) machine(name string) (Machine, error) {
-	preset := t.Preset
-	if preset == "" {
-		preset = "ssh"
+	kind := t.Type
+	if kind == "" {
+		kind = "ssh"
 	}
 
-	machine := Machine{Name: name, Preset: preset, Multiplex: true}
+	machine := Machine{Name: name, Type: kind, Multiplex: true}
 
 	var err error
 
-	switch preset {
+	switch kind {
 	case "ssh":
 		err = t.ssh(&machine)
 	case "lima":
@@ -181,7 +191,7 @@ func (t Target) machine(name string) (Machine, error) {
 	case "d8":
 		err = t.d8(&machine)
 	default:
-		err = fmt.Errorf(`preset %q: use "ssh", "lima" or "d8"`, preset)
+		err = fmt.Errorf(`type %q: use "ssh", "lima" or "d8"`, kind)
 	}
 
 	if err != nil {
@@ -194,13 +204,15 @@ func (t Target) machine(name string) (Machine, error) {
 // ssh: any host ssh can reach, by its own configuration.
 func (t Target) ssh(m *Machine) error {
 	if t.Instance != "" || t.VM != "" || t.Namespace != "" {
-		return fmt.Errorf("instance, vm and namespace belong to the lima and d8 presets")
+		return fmt.Errorf("instance, vm and namespace belong to the lima and d8 types")
 	}
 
 	m.Destination = t.Host
 	if m.Destination == "" {
 		m.Destination = m.Name
 	}
+
+	m.Label = "host " + m.Destination
 
 	return nil
 }
@@ -209,7 +221,7 @@ func (t Target) ssh(m *Machine) error {
 // with its own shared connection.
 func (t Target) lima(m *Machine) error {
 	if t.Host != "" || t.User != "" || t.VM != "" || t.Namespace != "" {
-		return fmt.Errorf("the lima preset takes instance only")
+		return fmt.Errorf("the lima type takes instance only")
 	}
 
 	instance := t.Instance
@@ -222,6 +234,7 @@ func (t Target) lima(m *Machine) error {
 	}
 
 	m.Destination = "lima-" + instance
+	m.Label = "Lima instance " + instance
 	m.SSHArgs = []string{"-F", "~/.lima/" + instance + "/ssh.config"}
 	m.Multiplex = false
 	m.Start = "limactl list --format '{{.Status}}' " + instance + " | grep -qx Running || limactl start " + instance
@@ -234,20 +247,21 @@ func (t Target) lima(m *Machine) error {
 // way "d8 v ssh" does it.
 func (t Target) d8(m *Machine) error {
 	if t.Host != "" || t.Instance != "" {
-		return fmt.Errorf("the d8 preset takes vm, namespace and user")
+		return fmt.Errorf("the d8 type takes vm, namespace and user")
 	}
 
 	if !wordRE.MatchString(t.VM) || !wordRE.MatchString(t.Namespace) {
-		return fmt.Errorf("the d8 preset needs vm and namespace")
+		return fmt.Errorf("the d8 type needs vm and namespace")
 	}
 
 	m.Destination = t.VM + "." + t.Namespace
+	m.Label = "VM " + t.VM + " in namespace " + t.Namespace
 	m.SSHArgs = []string{"-o", "ProxyCommand=" + reachD8}
 
 	return nil
 }
 
-// finish applies what the target itself says, over the preset.
+// finish applies what the target itself says, over the type.
 func (t Target) finish(m Machine) (Machine, error) {
 	if t.User != "" {
 		if !wordRE.MatchString(t.User) {
@@ -259,13 +273,18 @@ func (t Target) finish(m Machine) (Machine, error) {
 
 	m.SSHArgs = append(m.SSHArgs, t.SSH...)
 
-	for _, path := range t.Sync {
-		rel, err := underHome("sync", path)
+	for _, entry := range t.Sync {
+		here, err := underHome("sync", entry.Here)
 		if err != nil {
 			return Machine{}, err
 		}
 
-		m.Sync = append(m.Sync, rel)
+		there, err := underHome("sync", entry.There)
+		if err != nil {
+			return Machine{}, err
+		}
+
+		m.Sync = append(m.Sync, SyncFile{Here: here, There: there})
 	}
 
 	for _, path := range slices.Sorted(maps.Keys(t.Secrets)) {
@@ -274,7 +293,7 @@ func (t Target) finish(m Machine) (Machine, error) {
 			return Machine{}, err
 		}
 
-		if slices.Contains(m.Sync, rel) {
+		if slices.ContainsFunc(m.Sync, func(f SyncFile) bool { return f.There == rel }) {
 			return Machine{}, fmt.Errorf("%q is both in sync and in secrets", path)
 		}
 
