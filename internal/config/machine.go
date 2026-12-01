@@ -135,10 +135,13 @@ const (
 // password, always sent and used only if sudo asks: it is given to "sudo -v",
 // which remembers it for this shell, and the command then starts with the pipe
 // untouched. A password sudo refuses ends the whole thing at once.
+//
+// The command runs as "sudo -i" does it: with root's own home and PATH, which
+// is where a cluster master keeps its kubeconfig and its tools.
 // %%: this text goes through a ProxyCommand, where ssh reads single percent
 // signs itself.
 const underSudo = `exec sh -c "IFS= read -r p; if ! sudo -n true 2>/dev/null; then ` +
-	`printf \"%%%%s\\n\" \"\$p\" | sudo -S -p \"\" -v || exit 1; fi; sudo -n %[1]s"`
+	`printf \"%%%%s\\n\" \"\$p\" | sudo -S -p \"\" -v || exit 1; fi; sudo -n -i %[1]s"`
 
 // via moves the reaching to another target. This computer then needs nothing
 // but ssh: the d8 binary and the cluster credentials stay on that machine.
