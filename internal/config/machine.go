@@ -150,7 +150,8 @@ const (
 // %%: this text goes through a ProxyCommand, where ssh reads single percent
 // signs itself.
 const underSudo = `exec sh -c "IFS= read -r p; if ! sudo -n true 2>/dev/null; then ` +
-	`printf \"%%%%s\\n\" \"\$p\" | sudo -S -p \"\" -v || exit 1; fi; sudo -n -i %[1]s"`
+	`printf \"%%%%s\\n\" \"\$p\" | sudo -S -p \"\" -v 2>/dev/null || ` +
+	`{ echo \"sudo did not accept the password\" >&2; exit 1; }; fi; sudo -n -i %[1]s"`
 
 // via moves the reaching to another target. This computer then needs nothing
 // but ssh: the d8 binary and the cluster credentials stay on that machine.

@@ -201,7 +201,8 @@ targets:
 	for _, want := range []string{
 		`ProxyCommand="${BOX_EXE:-box}" _proxy 'ssh' `,
 		`'-a' 'master.example.com' `,
-		`if ! sudo -n true 2>/dev/null; then printf \"%%s\\n\" \"\$p\" | sudo -S -p \"\" -v || exit 1; fi; `,
+		`if ! sudo -n true 2>/dev/null; then printf \"%%s\\n\" \"\$p\" | sudo -S -p \"\" -v 2>/dev/null || `,
+		`{ echo \"sudo did not accept the password\" >&2; exit 1; }; fi; `,
 		`sudo -n -i d8 v port-forward --stdio=true %h %p"`,
 	} {
 		if !strings.Contains(proxy, want) {

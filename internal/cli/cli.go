@@ -82,7 +82,7 @@ func Main() int {
 		Password: password,
 		Setenv:   os.Setenv,
 		Proxy: func(argv []string, password string) (int, error) {
-			return proxy(argv, password, os.Stdin, os.Stdout, os.Stderr)
+			return proxy(argv, password, os.Stdin, os.Stdout, terminal())
 		},
 		Stdout:   os.Stdout,
 		Stderr:   os.Stderr,
