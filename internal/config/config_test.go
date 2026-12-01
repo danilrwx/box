@@ -28,7 +28,7 @@ default: vm
 
 targets:
   vm:
-    preset: lima
+    type: lima
     dir: ~/w
 
   server:
@@ -42,9 +42,9 @@ targets:
     start: wake build
 
   cluster:
-    preset: d8
+    type: d8
     vm: dev
-    namespace: danil
+    namespace: team
     user: cloud
     agent: false
     tmux: false
@@ -58,19 +58,19 @@ func TestMachine(t *testing.T) {
 
 	want := map[string]config.Machine{
 		"vm": {
-			Name: "vm", Preset: "lima", Destination: "lima-default",
+			Name: "vm", Type: "lima", Label: "Lima instance default", Destination: "lima-default",
 			SSHArgs: []string{"-F", "~/.lima/default/ssh.config"},
 			Start:   "limactl list --format '{{.Status}}' default | grep -qx Running || limactl start default",
 			Stop:    "limactl stop default",
 			Session: "work", Dir: "~/w",
 		},
-		"server": {Name: "server", Preset: "ssh", Destination: "server", Multiplex: true, Session: "work"},
+		"server": {Name: "server", Type: "ssh", Label: "host server", Destination: "server", Multiplex: true, Session: "work"},
 		"build": {
-			Name: "build", Preset: "ssh", Destination: "dev@build.example.com", Multiplex: true,
+			Name: "build", Type: "ssh", Label: "host build.example.com", Destination: "dev@build.example.com", Multiplex: true,
 			SSHArgs: []string{"-J", "jump", "-A"}, Start: "wake build", Session: "main",
 		},
 		"cluster": {
-			Name: "cluster", Preset: "d8", Destination: "cloud@dev.danil", Multiplex: true,
+			Name: "cluster", Type: "d8", Label: "VM dev in namespace team", Destination: "cloud@dev.team", Multiplex: true,
 			SSHArgs: []string{"-o", "ProxyCommand=d8 v port-forward --stdio=true %h %p", "-a"},
 		},
 	}
@@ -120,13 +120,13 @@ func TestVia(t *testing.T) {
 	file, err := config.Parse(`
 targets:
   vm:
-    preset: lima
+    type: lima
   jump:
     host: jump.example.com
   cluster:
-    preset: d8
+    type: d8
     vm: dev
-    namespace: danil
+    namespace: team
     user: cloud
     agent: true
     via: vm
@@ -147,7 +147,7 @@ targets:
 		"-o", `ProxyCommand='ssh' '-F' "$HOME"/'.lima/default/ssh.config' 'lima-default' 'd8 v port-forward --stdio=true %h %p'`,
 		"-A",
 	}
-	if !reflect.DeepEqual(cluster.SSHArgs, wantArgs) || cluster.Destination != "cloud@dev.danil" {
+	if !reflect.DeepEqual(cluster.SSHArgs, wantArgs) || cluster.Destination != "cloud@dev.team" {
 		t.Errorf("cluster: %q %q", cluster.Destination, cluster.SSHArgs)
 	}
 
@@ -170,7 +170,13 @@ targets:
 }
 
 func TestSync(t *testing.T) {
-	file, err := config.Parse("targets: {a: {sync: [~/.ssh/flint_config, ~/.ssh/id_ed25519-cert.pub]}}")
+	file, err := config.Parse(`
+targets:
+  a:
+    sync:
+      - ~/.ssh/id_ed25519-cert.pub
+      - ~/.ssh/flint_config: ~/.ssh/config.d/flint
+`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,8 +186,12 @@ func TestSync(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if want := []string{".ssh/flint_config", ".ssh/id_ed25519-cert.pub"}; !reflect.DeepEqual(machine.Sync, want) {
-		t.Errorf("Sync = %q", machine.Sync)
+	want := []config.SyncFile{
+		{Here: ".ssh/id_ed25519-cert.pub", There: ".ssh/id_ed25519-cert.pub"},
+		{Here: ".ssh/flint_config", There: ".ssh/config.d/flint"},
+	}
+	if !reflect.DeepEqual(machine.Sync, want) {
+		t.Errorf("Sync = %+v", machine.Sync)
 	}
 }
 
@@ -241,23 +251,27 @@ func TestParseRefuses(t *testing.T) {
 		{"a misspelt key", "targets: {a: {hots: x}}", "field hots not found"},
 		{"a command as a name", "targets: {ls: }", "box command"},
 		{"an odd name", "targets: {My Box: }", "lower-case"},
-		{"an unknown preset", "targets: {a: {preset: vbox}}", `preset "vbox"`},
+		{"an unknown preset", "targets: {a: {type: vbox}}", `type "vbox"`},
 		{"a default that is not there", "default: b\ntargets: {a: }", "no such target"},
-		{"d8 without a namespace", "targets: {a: {preset: d8, vm: dev}}", "vm and namespace"},
-		{"d8 names that would break the command", "targets: {a: {preset: d8, vm: a b, namespace: n}}", "vm and namespace"},
-		{"lima with a host", "targets: {a: {preset: lima, host: x}}", "instance only"},
+		{"d8 without a namespace", "targets: {a: {type: d8, vm: dev}}", "vm and namespace"},
+		{"d8 names that would break the command", "targets: {a: {type: d8, vm: a b, namespace: n}}", "vm and namespace"},
+		{"lima with a host", "targets: {a: {type: lima, host: x}}", "instance only"},
 		{"ssh with an instance", "targets: {a: {instance: x}}", "lima and d8"},
 		{"a session with spaces", "targets: {a: {session: a b}}", "session"},
 		{"a session without tmux", "targets: {a: {tmux: false, session: a}}", "need tmux"},
 		{"sync outside the home", "targets: {a: {sync: [/etc/passwd]}}", "under the home"},
 		{"sync climbing out", "targets: {a: {sync: [~/../x]}}", "under the home"},
 		{"sync of the home itself", "targets: {a: {sync: [~/]}}", "under the home"},
+		{"sync to a place outside the home", "targets: {a: {sync: [{~/x: /etc/x}]}}", "under the home"},
+		{"sync entry that is neither", "targets: {a: {sync: [[a, b]]}}", "here: there"},
+		{"sync entry with two pairs", "targets: {a: {sync: [{~/a: ~/b, ~/c: ~/d}]}}", "here: there"},
+		{"the old word for type", "targets: {a: {preset: lima}}", "field preset not found"},
 		{"a secret outside the home", "targets: {a: {secrets: {/etc/x: pass show x}}}", "under the home"},
 		{"a secret with no command", "targets: {a: {secrets: {~/.netrc: ' '}}}", "no command"},
 		{"a file both synced and secret", "targets: {a: {sync: [~/.netrc], secrets: {~/.netrc: pass show x}}}", "both in sync and in secrets"},
 		{"via nowhere", "targets: {a: {via: b}}", "no such target"},
 		{"via a chain", "targets: {a: {via: b}, b: {via: c}, c: }", "not a chain"},
-		{"via for a local VM", "targets: {a: {preset: lima, via: b}, b: }", "ssh and d8 presets"},
+		{"via for a local VM", "targets: {a: {type: lima, via: b}, b: }", "ssh and d8 types"},
 		{"broken YAML", "targets: {a: ", "yaml"},
 		{"a list where targets go", "targets: [a, b]", "yaml"},
 	}

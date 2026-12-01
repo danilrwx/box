@@ -50,9 +50,9 @@ func TestAttach(t *testing.T) {
 		},
 		{
 			"no session is a login shell",
-			config.Machine{Destination: "cloud@dev.danil"},
+			config.Machine{Destination: "cloud@dev.team"},
 			"",
-			[]string{"-t", "cloud@dev.danil"},
+			[]string{"-t", "cloud@dev.team"},
 		},
 	}
 
