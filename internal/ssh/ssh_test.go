@@ -98,7 +98,7 @@ func TestTmuxCommandDir(t *testing.T) {
 // What Write asks the machine to run must leave exactly the file, whole.
 func TestWriteReplacesTheFile(t *testing.T) {
 	home := t.TempDir()
-	argv := ssh.Write(config.Machine{Destination: "server"}, "/home/d", ".ssh/my hosts/flint_config")
+	argv := ssh.Write(config.Machine{Destination: "server"}, "/home/d", ".ssh/my hosts/work_hosts")
 
 	if !reflect.DeepEqual(argv[:2], []string{"ssh", "server"}) || len(argv) != 3 {
 		t.Fatalf("argv = %q", argv)
@@ -115,7 +115,7 @@ func TestWriteReplacesTheFile(t *testing.T) {
 
 		dir := filepath.Join(home, ".ssh", "my hosts")
 
-		got, err := os.ReadFile(filepath.Join(dir, "flint_config"))
+		got, err := os.ReadFile(filepath.Join(dir, "work_hosts"))
 		if err != nil || string(got) != content {
 			t.Fatalf("the file is %q, %v", got, err)
 		}
@@ -125,7 +125,7 @@ func TestWriteReplacesTheFile(t *testing.T) {
 			t.Errorf("the directory has %d entries, mode %v", len(entries), info.Mode().Perm())
 		}
 
-		if info, _ := os.Stat(filepath.Join(dir, "flint_config")); info.Mode().Perm() != 0o600 {
+		if info, _ := os.Stat(filepath.Join(dir, "work_hosts")); info.Mode().Perm() != 0o600 {
 			t.Errorf("the file has mode %v", info.Mode().Perm())
 		}
 	}

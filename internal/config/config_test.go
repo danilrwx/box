@@ -272,8 +272,8 @@ targets:
   a:
     sync:
       - ~/.ssh/id_ed25519-cert.pub
-      - from: ~/.ssh/flint_config
-        to: ~/.ssh/config.d/flint
+      - from: ~/.ssh/work_hosts
+        to: ~/.ssh/config.d/work
       - from: ~/.ssh/same
 `)
 	if err != nil {
@@ -287,7 +287,7 @@ targets:
 
 	want := []config.SyncFile{
 		{Here: ".ssh/id_ed25519-cert.pub", There: ".ssh/id_ed25519-cert.pub"},
-		{Here: ".ssh/flint_config", There: ".ssh/config.d/flint"},
+		{Here: ".ssh/work_hosts", There: ".ssh/config.d/work"},
 		{Here: ".ssh/same", There: ".ssh/same"},
 	}
 	if !reflect.DeepEqual(machine.Sync, want) {
