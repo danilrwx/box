@@ -169,6 +169,9 @@ box down TARGET       stop it
 box version
 ```
 
+`box completion bash` (or `zsh`, `fish`) prints a completion script: commands and
+your targets on Tab.
+
 ## Building and testing
 
 ```sh

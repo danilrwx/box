@@ -221,8 +221,8 @@ The machine is trusted less than the client.
 
 ```
 cmd/box              main: nothing but the exit code
-internal/cli         the command surface; its edges to the world are fields, so
-                     tests replace ssh and the shell
+internal/cli         the command surface (urfave/cli); its edges to the world
+                     are fields, so tests replace ssh and the shell
 internal/config      the TOML file, the presets, a target resolved into a Machine
 internal/ssh         command lines for the system ssh; shell quoting
 internal/term        a command behind a pseudo-terminal of our own
