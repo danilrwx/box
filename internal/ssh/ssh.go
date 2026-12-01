@@ -33,11 +33,12 @@ func Args(m config.Machine, home string) []string {
 	args := make([]string, 0, len(m.SSHArgs)+6)
 
 	if m.Multiplex {
-		// One connection per machine, kept for a while after the last session: the
-		// key is asked for once, not on every command.
+		// One connection per target, kept for a while after the last session: the
+		// key is asked for once, not on every command. Per target and not per
+		// address: two targets may name the same machine and reach it two ways.
 		args = append(args,
 			"-o", "ControlMaster=auto",
-			"-o", "ControlPath="+filepath.Join(home, ".ssh", "box-%C"),
+			"-o", "ControlPath="+filepath.Join(home, ".ssh", config.ControlName(m.Name)),
 			"-o", "ControlPersist=10m",
 		)
 	}

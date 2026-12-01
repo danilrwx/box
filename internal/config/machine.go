@@ -72,6 +72,15 @@ type Sudo struct {
 	PasswordCommand string
 }
 
+// ControlName is the file name of a target's shared connection in ~/.ssh. The
+// target's name is part of it: ssh's own %C knows the address and the user but
+// not the way there, and two targets that reach one machine by different ways
+// would otherwise share a connection, the second silently taking the first's
+// way.
+func ControlName(target string) string {
+	return "box-" + target + "-%C"
+}
+
 // SudoPasswordEnv carries the password from box to the ProxyCommand that ssh
 // runs, which is box again (ExeEnv says where it is): one line on the way to
 // sudo's standard input.
@@ -180,7 +189,9 @@ func (f *File) via(m *Machine, target Target) error {
 
 	if hop.Multiplex {
 		// %%C: this line is a ProxyCommand, where ssh reads % itself first.
-		words = append(words, "-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/box-%%C", "-o", "ControlPersist=10m")
+		// The same socket as the hop's own sessions use: one login there for both.
+		words = append(words, "-o", "ControlMaster=auto",
+			"-o", "ControlPath=~/.ssh/"+strings.ReplaceAll(ControlName(hop.Name), "%", "%%"), "-o", "ControlPersist=10m")
 	}
 
 	// The machine in the middle only passes us on: it never gets our agent,

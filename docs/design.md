@@ -133,7 +133,10 @@ the time of the login.
 This relies on sudo remembering the password between `sudo -v` and the command
 in the same shell, which is its default without a terminal. Tried for real: a
 pod entered through a cluster master where sudo asks for a password and the
-kubeconfig is root's, with the forwarded agent arriving in the pod.
+kubeconfig is root's; the master's process list showed root's kubectl carrying
+the connection. (A first try seemed to pass and had not gone through the master
+at all: the target shared a kept connection with another target for the same
+pod. Hence a connection per target.)
 
 Lima cannot go through `via`: it is what runs the local VM, so it is on this
 computer by definition. A VM under Lima on another host is that host as the
