@@ -74,7 +74,7 @@ func (f *File) Machine(name string) (Machine, error) {
 		return Machine{}, fmt.Errorf("there is no target %q", name)
 	}
 
-	// A name that is not configured is a host for ssh to find: "box xeon" works
+	// A name that is not configured is a host for ssh to find: "box server" works
 	// with nothing but ~/.ssh/config.
 
 	machine, err := target.machine(name)

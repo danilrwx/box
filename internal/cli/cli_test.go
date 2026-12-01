@@ -36,7 +36,7 @@ default: vm
 targets:
   vm:
     preset: lima
-  xeon:
+  server:
     dir: ~/w
   plain:
     host: plain.example.com
@@ -153,13 +153,13 @@ func TestSession(t *testing.T) {
 		},
 		{
 			"a target",
-			[]string{"xeon"},
-			with("-t", "xeon", `exec tmux new-session -A -s 'work' -c "$HOME"/'w'`), nil,
+			[]string{"server"},
+			with("-t", "server", `exec tmux new-session -A -s 'work' -c "$HOME"/'w'`), nil,
 		},
 		{
 			"a named session",
-			[]string{"xeon", "api"},
-			with("-t", "xeon", `exec tmux new-session -A -s 'api' -c "$HOME"/'w'`), nil,
+			[]string{"server", "api"},
+			with("-t", "server", `exec tmux new-session -A -s 'api' -c "$HOME"/'w'`), nil,
 		},
 		{
 			"a host that is only in ~/.ssh/config",
@@ -191,7 +191,7 @@ func TestSession(t *testing.T) {
 func TestSessionWithoutAConfiguration(t *testing.T) {
 	w := newWorld(t, "")
 
-	if code := w.app.Run([]string{"xeon"}); code != 0 || len(w.ssh) != 1 {
+	if code := w.app.Run([]string{"server"}); code != 0 || len(w.ssh) != 1 {
 		t.Fatalf("box HOST with no configuration: exit %d, %s", code, w.err.String())
 	}
 
@@ -211,12 +211,12 @@ func TestRefusals(t *testing.T) {
 	}{
 		{"a broken configuration", "targets: {a: {hots: 1}}", []string{"a"}, "field hots not found"},
 		{"a session where there is no tmux", targets, []string{"plain", "api"}, "tmux: false"},
-		{"a session name for the shell to chew on", targets, []string{"xeon", "a;b"}, "session"},
+		{"a session name for the shell to chew on", targets, []string{"server", "a;b"}, "session"},
 		{"an option box does not have", targets, []string{"-oProxyCommand=x"}, "flag provided but not defined"},
 		{"an option smuggled in as a target", targets, []string{"--", "-oProxyCommand=x"}, "no target"},
-		{"too many words", targets, []string{"xeon", "a", "b"}, "usage"},
+		{"too many words", targets, []string{"server", "a", "b"}, "usage"},
 		{"up without a target", targets, []string{"up"}, "usage"},
-		{"down where nothing stops it", targets, []string{"down", "xeon"}, "set start and stop"},
+		{"down where nothing stops it", targets, []string{"down", "server"}, "set start and stop"},
 		{"ls with an argument", targets, []string{"ls", "x"}, "no arguments"},
 	}
 
@@ -279,8 +279,8 @@ func TestList(t *testing.T) {
 	want := strings.Join([]string{
 		"  TARGET  PRESET  SSH",
 		"  plain   ssh     plain.example.com",
+		"  server  ssh     server",
 		"* vm      lima    lima-default",
-		"  xeon    ssh     xeon",
 		"",
 	}, "\n")
 	if w.out.String() != want {
@@ -303,7 +303,7 @@ func TestHelpAndVersionNeedNoConfiguration(t *testing.T) {
 func TestCopyIsDeclinedWithoutAClipboard(t *testing.T) {
 	w := newWorld(t, targets)
 
-	if code := w.app.Run([]string{"xeon"}); code != 0 {
+	if code := w.app.Run([]string{"server"}); code != 0 {
 		t.Fatal(w.err.String())
 	}
 
@@ -319,7 +319,7 @@ func TestCompletionOffersTheTargets(t *testing.T) {
 		t.Fatal(w.err.String())
 	}
 
-	if w.out.String() != "plain\nvm\nxeon\n" {
+	if w.out.String() != "plain\nserver\nvm\n" {
 		t.Errorf("completion offered %q", w.out.String())
 	}
 
@@ -329,7 +329,7 @@ func TestCompletionOffersTheTargets(t *testing.T) {
 		t.Fatal(w.err.String())
 	}
 
-	for _, want := range []string{"ls", "xeon"} {
+	for _, want := range []string{"ls", "server"} {
 		if !strings.Contains(w.out.String(), want) {
 			t.Errorf("completion has no %q: %q", want, w.out.String())
 		}
@@ -339,7 +339,7 @@ func TestCompletionOffersTheTargets(t *testing.T) {
 // What is made on this computer and needed on the machine: sent when the
 // session opens, and again when it changes while the session is open.
 func TestSyncKeepsTheFilesInStep(t *testing.T) {
-	w := newWorld(t, "targets: {xeon: {sync: [~/.ssh/hosts, ~/.ssh/id-cert.pub, ~/.ssh/later]}}")
+	w := newWorld(t, "targets: {server: {sync: [~/.ssh/hosts, ~/.ssh/id-cert.pub, ~/.ssh/later]}}")
 	w.files = map[string]string{"/home/d/.ssh/hosts": "one", "/home/d/.ssh/id-cert.pub": "cert 1"}
 
 	pushed := func() []string {
@@ -370,7 +370,7 @@ func TestSyncKeepsTheFilesInStep(t *testing.T) {
 		}
 	}
 
-	if code := w.app.Run([]string{"xeon"}); code != 0 {
+	if code := w.app.Run([]string{"server"}); code != 0 {
 		t.Fatal(w.err.String())
 	}
 
@@ -392,9 +392,9 @@ func TestSyncKeepsTheFilesInStep(t *testing.T) {
 // and let go after it. One that cannot be had is said so, and the session
 // still opens.
 func TestSecretsAreHeldForTheSession(t *testing.T) {
-	w := newWorld(t, "targets:\n  xeon:\n    secrets:\n      ~/.netrc: pass show netrc\n      ~/.config/gh/token: fail\n      ~/.aws/key: gopass show aws")
+	w := newWorld(t, "targets:\n  server:\n    secrets:\n      ~/.netrc: pass show netrc\n      ~/.config/gh/token: fail\n      ~/.aws/key: gopass show aws")
 
-	if code := w.app.Run([]string{"xeon"}); code != 0 {
+	if code := w.app.Run([]string{"server"}); code != 0 {
 		t.Fatal(w.err.String())
 	}
 
