@@ -65,9 +65,7 @@ type machine struct {
 func start(t *testing.T, idle, beat time.Duration) *machine {
 	t.Helper()
 
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("the machine's end needs bash")
-	}
+	needBash(t)
 
 	m := &machine{t: t, home: t.TempDir(), run: t.TempDir(), clipboard: &clipboard{}, gone: make(chan struct{})}
 
@@ -240,8 +238,38 @@ func TestTheChannelEndsWithTheSession(t *testing.T) {
 	}
 }
 
+// needBash skips where the machine's end cannot run: no bash, or the bash 3 of
+// macOS.
+func needBash(t *testing.T) {
+	t.Helper()
+
+	out, err := exec.Command("bash", "-c", `echo "${BASH_VERSINFO[0]}"`).Output()
+	if err != nil || strings.TrimSpace(string(out)) < "4" {
+		t.Skipf("the machine's end needs bash 4 or newer, this one says %q", strings.TrimSpace(string(out)))
+	}
+}
+
+// A machine with an old bash says so at once instead of misbehaving.
+func TestAnOldBashIsRefused(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+
+	script := strings.Replace(paste.Server(time.Second), `"${BASH_VERSINFO[0]}" -lt 4`, `3 -lt 4`, 1)
+
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = []string{"HOME=" + t.TempDir(), "XDG_RUNTIME_DIR=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
+
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "too old") {
+		t.Errorf("an old bash: %v, %q", err, out)
+	}
+}
+
 // A tool of the user's own under one of our names is not ours to replace.
 func TestTheUsersOwnToolIsLeftAlone(t *testing.T) {
+	needBash(t)
+
 	home := t.TempDir()
 	own := filepath.Join(home, paste.Bin, "xclip")
 

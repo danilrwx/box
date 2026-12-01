@@ -5,6 +5,14 @@
 # that many bytes back, and an empty line now and then to say box is alive.
 set -eu
 umask 077
+
+# The loop below waits for fractions of a second and tells a timeout from the
+# end of input; bash 3, which macOS still ships, can do neither.
+if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+  echo "the machine's bash is too old for this (version 4 or newer is needed)" >&2
+  exit 1
+fi
+
 run=${XDG_RUNTIME_DIR:-/dev/shm}/box
 bin=$HOME/.local/bin
 mkdir -p "$run" "$bin"

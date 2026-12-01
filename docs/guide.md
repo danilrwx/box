@@ -227,8 +227,9 @@ is open they ask your computer instead.
   Without a session the scripts hand over to the real program, if there is one.
 - `images: false` in a target keeps box from putting anything there.
 
-The machine needs `bash`, and `~/.local/bin` on the PATH, where Debian and
-Ubuntu put it once the directory exists. A tmux pane opened before that
+The machine needs `bash` 4 or newer (any Linux has it; the bash 3 of macOS is
+too old), and `~/.local/bin` on the PATH, where Debian and Ubuntu put it once
+the directory exists. A tmux pane opened before that
 directory existed has to be opened again.
 
 ## Files kept in step
