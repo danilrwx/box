@@ -97,8 +97,15 @@ func (a *App) command() *ucli.Command {
 		Writer:                a.Stdout,
 		ErrWriter:             a.Stderr,
 		EnableShellCompletion: true,
+		// The first word is a command or a target. The library's own root
+		// completion reads os.Args; this one only needs the command tree.
 		ShellComplete: func(ctx context.Context, cmd *ucli.Command) {
-			ucli.DefaultRootCommandComplete(ctx, cmd)
+			for _, sub := range cmd.Commands {
+				if !sub.Hidden {
+					fmt.Fprintln(a.Stdout, sub.Name)
+				}
+			}
+
 			a.completeTargets(ctx, cmd)
 		},
 		// An error is ours to print and to turn into an exit code.
