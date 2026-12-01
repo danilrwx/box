@@ -247,6 +247,10 @@ is open they ask your computer instead.
   to the machine, whatever it asks for: it may be a password.
 - **Nothing is replaced.** A tool of your own with one of those names stays.
   Without a session the scripts hand over to the real program, if there is one.
+- **A computer someone sits at keeps its clipboard.** A program that has a
+  display there (`DISPLAY` or `WAYLAND_DISPLAY`) always gets the real `xclip`
+  and `wl-paste`, session or not. Only what runs without one, which is what you
+  start over SSH, is answered from your computer.
 - `images: false` in a target keeps box from putting anything there.
 
 The machine needs `bash` 4 or newer (any Linux has it; the bash 3 of macOS is

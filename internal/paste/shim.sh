@@ -3,7 +3,8 @@
 # Under the names xclip and wl-paste this asks the computer you
 # came from for the image on its clipboard, which is how Ctrl+V with a screenshot
 # works in a program on this machine. Only images travel, and only when asked for.
-# Everything else goes to the real program of the same name, if there is one.
+# Everything else goes to the real program of the same name, if there is one,
+# and so does everything asked by a program that has a display on this machine.
 run=${XDG_RUNTIME_DIR:-/dev/shm}/box/clip
 self=${0##*/}
 
@@ -58,18 +59,28 @@ parse() {
 }
 parse "$@"
 
-alive || real "$@"
+# A program with a display of its own has a clipboard of its own, this
+# machine's: someone is sitting at it, and box does not come between them.
+seated() { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }
+
+if seated || ! alive; then real "$@"; fi
+
+# Nothing for the asker from afar: the real program has the last word.
+pass() {
+  rm -f "$answer"
+  real "$@"
+}
 
 case $mode:$type in
   out:TARGETS)
     answer=$(mktemp "$run/answer.XXXXXXXXXX") || exit 1
     trap 'rm -f "$answer"' EXIT
-    ask types "$answer" && [ -s "$answer" ] || exit 1
+    ask types "$answer" && [ -s "$answer" ] || pass "$@"
     cat "$answer" ;;
   out:image/*)
     answer=$(mktemp "$run/answer.XXXXXXXXXX") || exit 1
     trap 'rm -f "$answer"' EXIT
-    ask "get $type" "$answer" && [ -s "$answer" ] || exit 1
+    ask "get $type" "$answer" && [ -s "$answer" ] || pass "$@"
     cat "$answer" ;;
   in:*)
     # A copy: the terminal carries it home, as for any program here.

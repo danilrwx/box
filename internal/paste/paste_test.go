@@ -445,3 +445,72 @@ func TestServeAnswersOnlyWhatItKnows(t *testing.T) {
 
 	_ = io.Discard
 }
+
+// On a computer someone sits at, their programs have a display and a clipboard
+// of their own. An open session of box does not come between them: only what
+// has no display, a program in the session, is answered from afar.
+func TestAProgramWithADisplayKeepsItsOwnClipboard(t *testing.T) {
+	m := start(t, 30*time.Second, time.Hour)
+	m.clipboard.set(image)
+
+	realDir := filepath.Join(m.home, "real")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"xclip", "wl-paste"} {
+		script := "#!/bin/sh\necho \"the machine's own $*\"\n"
+		if err := os.WriteFile(filepath.Join(realDir, name), []byte(script), 0o755); err != nil { //nolint:gosec // a script must be executable
+			t.Fatal(err)
+		}
+	}
+
+	for _, test := range []struct {
+		display string
+		argv    []string
+		want    string
+	}{
+		{"DISPLAY=:0", []string{"xclip", "-selection", "clipboard", "-o", "-t", "image/png"}, "the machine's own -selection clipboard -o -t image/png\n"},
+		{"DISPLAY=:0", []string{"xclip", "-selection", "clipboard"}, "the machine's own -selection clipboard\n"},
+		{"WAYLAND_DISPLAY=wayland-0", []string{"wl-paste", "--type", "image/png"}, "the machine's own --type image/png\n"},
+	} {
+		cmd := exec.Command(filepath.Join(m.home, paste.Bin, test.argv[0]), test.argv[1:]...)
+		cmd.Env = append(m.env(), test.display)
+		cmd.Stdin = strings.NewReader("copied")
+
+		if out, err := cmd.Output(); err != nil || string(out) != test.want {
+			t.Errorf("%s %q: %q, %v", test.display, test.argv, out, err)
+		}
+	}
+
+	// The same question from inside the session still gets the image.
+	if got, err := m.call("", "xclip", "-selection", "clipboard", "-o", "-t", "image/png"); err != nil || !bytes.Equal(got, image) {
+		t.Errorf("without a display: %d bytes, %v", len(got), err)
+	}
+}
+
+// With no image to give from afar, the question goes on to the real program.
+func TestAnEmptyClipboardPassesTheQuestionOn(t *testing.T) {
+	m := start(t, 30*time.Second, time.Hour)
+
+	realDir := filepath.Join(m.home, "real")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	script := "#!/bin/sh\necho \"the machine's own $*\"\n"
+	if err := os.WriteFile(filepath.Join(realDir, "xclip"), []byte(script), 0o755); err != nil { //nolint:gosec // a script must be executable
+		t.Fatal(err)
+	}
+
+	for _, kind := range []string{"TARGETS", "image/png"} {
+		got, err := m.call("", "xclip", "-o", "-t", kind)
+		if err != nil || string(got) != "the machine's own -o -t "+kind+"\n" {
+			t.Errorf("%s: %q, %v", kind, got, err)
+		}
+	}
+
+	if left, _ := filepath.Glob(filepath.Join(m.run, "box", "clip", "answer.*")); len(left) != 0 {
+		t.Errorf("left behind: %q", left)
+	}
+}
