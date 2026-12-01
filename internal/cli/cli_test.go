@@ -585,7 +585,7 @@ func TestContainers(t *testing.T) {
 		{
 			"a local container: docker exec carries the connection",
 			"api",
-			with(control, []string{"-o", "ProxyCommand=docker exec -i api /usr/sbin/sshd -i"}, unpinned,
+			with(control, []string{"-o", "ProxyCommand=docker exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR"}, unpinned,
 				[]string{"-A", "-t", "dev@api.docker", "exec tmux new-session -A -s 'work' -c '/src'"}),
 			[]string{"docker start api >/dev/null"},
 		},
@@ -594,7 +594,7 @@ func TestContainers(t *testing.T) {
 			"remote",
 			with(control, []string{
 				"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-%%C' '-o' 'ControlPersist=10m' ` +
-					`'-a' 'build.example.com' 'docker exec -i api /usr/sbin/sshd -i'`,
+					`'-a' 'build.example.com' 'docker exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR'`,
 			}, unpinned, []string{"-t", "api.docker", "exec tmux new-session -A -s 'work'"}),
 			[]string{"'ssh' '-a' 'build.example.com' 'docker start api >/dev/null'"},
 		},
@@ -638,7 +638,7 @@ func TestPodBehindSudo(t *testing.T) {
 	for _, want := range []string{
 		`ProxyCommand="${BOX_EXE:-box}" _proxy 'ssh' `,
 		`'-a' 'master.example.com' `,
-		`sudo -n -i kubectl --context staging -n team exec -i web-0 -c app -- /usr/sbin/sshd -i"`,
+		`sudo -n -i kubectl --context staging -n team exec -i web-0 -c app -- /usr/sbin/sshd -i -e -o LogLevel=ERROR"`,
 	} {
 		if !strings.Contains(proxy, want) {
 			t.Errorf("the ProxyCommand has no %s:\n%s", want, proxy)

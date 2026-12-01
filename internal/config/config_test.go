@@ -236,7 +236,7 @@ func TestPodman(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if machine.Reach != "podman exec -i api /usr/sbin/sshd -i" || machine.Destination != "dev@api.podman" ||
+	if machine.Reach != "podman exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR" || machine.Destination != "dev@api.podman" ||
 		machine.Start != "podman start api >/dev/null" || machine.Label != "container api" {
 		t.Errorf("%+v", machine)
 	}
