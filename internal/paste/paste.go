@@ -15,7 +15,8 @@
 // Package paste brings an image from this computer's clipboard to a program on
 // the machine that asks for one: Ctrl+V with a screenshot in a coding agent.
 //
-// Such a program runs xclip or wl-paste. box puts scripts under those names on
+// Such a program runs xclip or wl-paste. box puts scripts under those names (and
+// under wl-copy, for copying the other way) on
 // the machine (Server), and they ask box over a connection of their own. Only
 // images are given, and only when asked for: the text on this clipboard never
 // travels, or a machine could read a copied password.

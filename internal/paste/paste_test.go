@@ -458,7 +458,7 @@ func TestAProgramWithADisplayKeepsItsOwnClipboard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, name := range []string{"xclip", "wl-paste"} {
+	for _, name := range []string{"xclip", "wl-paste", "wl-copy"} {
 		script := "#!/bin/sh\necho \"the machine's own $*\"\n"
 		if err := os.WriteFile(filepath.Join(realDir, name), []byte(script), 0o755); err != nil { //nolint:gosec // a script must be executable
 			t.Fatal(err)
@@ -512,5 +512,76 @@ func TestAnEmptyClipboardPassesTheQuestionOn(t *testing.T) {
 
 	if left, _ := filepath.Glob(filepath.Join(m.run, "box", "clip", "answer.*")); len(left) != 0 {
 		t.Errorf("left behind: %q", left)
+	}
+}
+
+// Copying on the machine goes home through the terminal: under the names of
+// both copying tools, and however each of them is given its text.
+func TestACopyGoesHome(t *testing.T) {
+	m := start(t, 30*time.Second, time.Hour)
+
+	realDir := filepath.Join(m.home, "real")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// tmux stands for the terminal here: it is handed what would be sent home.
+	sent := filepath.Join(m.home, "sent")
+	tmux := "#!/bin/sh\n[ \"$1 $2 $3\" = 'load-buffer -w -' ] || exit 1\ncat > " + sent + "\n"
+	real := "#!/bin/sh\necho \"the machine's own $*\"\n"
+
+	for name, script := range map[string]string{"tmux": tmux, "xclip": real, "wl-copy": real} {
+		if err := os.WriteFile(filepath.Join(realDir, name), []byte(script), 0o755); err != nil { //nolint:gosec // a script must be executable
+			t.Fatal(err)
+		}
+	}
+
+	file := filepath.Join(m.home, "a file")
+	if err := os.WriteFile(file, []byte("from a file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		argv  []string
+		stdin string
+		home  string // what is sent home; empty when it is not ours to send
+		out   string
+	}{
+		{[]string{"xclip"}, "plain\n", "plain\n", ""},
+		{[]string{"xclip", "-selection", "clipboard"}, "it's \"quoted\"\n\n", "it's \"quoted\"\n\n", ""},
+		{[]string{"xclip", "-r"}, "no line feed\n", "no line feed", ""},
+		{[]string{"xclip", "-sel", "clip", "-f"}, "and shown\n", "and shown\n", "and shown\n"},
+		{[]string{"xclip", "-i", file}, "ignored", "from a file\n", ""},
+		{[]string{"xclip", "-t", "text/plain"}, "typed\n", "typed\n", ""},
+		{[]string{"wl-copy"}, "plain\n", "plain\n", ""},
+		{[]string{"wl-copy", "-n"}, "no line feed\n", "no line feed", ""},
+		{[]string{"wl-copy", "two", "words"}, "ignored", "two words", ""},
+		{[]string{"wl-copy", "--", "-n"}, "ignored", "-n", ""},
+		{[]string{"wl-copy", "--clear"}, "ignored", "", ""},
+		// An image is not text: the terminal cannot carry it.
+		{[]string{"xclip", "-t", "image/png"}, "PNG", "", "the machine's own -t image/png\n"},
+		{[]string{"wl-copy", "--type", "image/png"}, "PNG", "", "the machine's own --type image/png\n"},
+	} {
+		if err := os.WriteFile(sent, []byte("nothing was sent"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		cmd := exec.Command(filepath.Join(m.home, paste.Bin, test.argv[0]), test.argv[1:]...)
+		cmd.Env = append(m.env(), "TMUX=/tmp/tmux-0/default,1,0")
+		cmd.Stdin = strings.NewReader(test.stdin)
+
+		out, err := cmd.Output()
+		if err != nil || string(out) != test.out {
+			t.Errorf("%q: printed %q, %v", test.argv, out, err)
+		}
+
+		want := test.home
+		if test.out != "" && test.home == "" {
+			want = "nothing was sent"
+		}
+
+		if got, _ := os.ReadFile(sent); string(got) != want {
+			t.Errorf("%q: sent home %q, want %q", test.argv, got, want)
+		}
 	}
 }

@@ -29,13 +29,13 @@ mkfifo "$dir/req"
 echo $$ > "$dir/pid"
 ln -sfn "$dir" "$run/clip"
 
-# The shims: one script under two names, in the one directory a login shell
+# The shims: one script under three names, in the one directory a login shell
 # has on its PATH ahead of the system's. A file of the user's own with such a
 # name is left alone.
 cat > "$dir/shim" <<'BOX_SHIM'
 @SHIM@
 BOX_SHIM
-for name in xclip wl-paste; do
+for name in xclip wl-paste wl-copy; do
   if [ -e "$bin/$name" ] && ! grep -q '^# Put here by box\.' "$bin/$name" 2>/dev/null; then continue; fi
   cp "$dir/shim" "$bin/.$name.new" && chmod 755 "$bin/.$name.new" && mv "$bin/.$name.new" "$bin/$name"
 done

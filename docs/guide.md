@@ -235,12 +235,23 @@ multiplexer has to let a program's copy request through to the terminal. In
 tmux that is `set -s set-clipboard on` in the machine's `tmux.conf`; tmux's own
 copy mode works without it.
 
+To copy from a command line on the machine, pipe into the tool you would use at
+home; no arguments are needed:
+
+```sh
+kubectl get pod web -o yaml | xclip
+wl-copy "some text"
+```
+
+Under those names are the scripts box puts on the machine for
+[screenshots](#screenshots), and they send the text home the same way.
+
 ## Screenshots
 
 Take a screenshot on your computer and press Ctrl+V in a coding agent on the
 machine: the image is there. A program on a remote machine looks for an image
 with `xclip` or `wl-paste`, finds no clipboard and gives up. box puts scripts
-under those two names into `~/.local/bin` on the machine, and while a session
+under those names, and under `wl-copy`, into `~/.local/bin` on the machine, and while a session
 is open they ask your computer instead.
 
 - **Only images, only when asked.** The text on your clipboard is never given
@@ -248,8 +259,8 @@ is open they ask your computer instead.
 - **Nothing is replaced.** A tool of your own with one of those names stays.
   Without a session the scripts hand over to the real program, if there is one.
 - **A computer someone sits at keeps its clipboard.** A program that has a
-  display there (`DISPLAY` or `WAYLAND_DISPLAY`) always gets the real `xclip`
-  and `wl-paste`, session or not. Only what runs without one, which is what you
+  display there (`DISPLAY` or `WAYLAND_DISPLAY`) always gets the real tools,
+  session or not. Only what runs without one, which is what you
   start over SSH, is answered from your computer.
 - `images: false` in a target keeps box from putting anything there.
 
@@ -386,7 +397,7 @@ signatures while you are connected; an agent that confirms every use
 | `multiplexer`, `attach` | what holds the session: `tmux`, `zellij`, `herdr`, `none`, or a command of your own |
 | `session`, `dir` | the session's name (`work`) and where it starts |
 | `agent` | `true` forwards the SSH agent, `false` forbids it |
-| `images` | `false` to keep box's `xclip` and `wl-paste` off the machine |
+| `images` | `false` to keep box's `xclip`, `wl-paste` and `wl-copy` off the machine |
 | `sync` | files kept the same on the machine |
 | `secrets` | files on the machine for the length of a session |
 | `env` | variables for programs started with `box-env` |
