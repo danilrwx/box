@@ -138,7 +138,8 @@ func Install(m config.Machine, home, rel string) []string {
 // The content lives in memory (the user's runtime directory, a tmpfs) behind a
 // link at the path the programs expect. When the input ends, or stays silent
 // for longer than the idle time, both are removed: a session that ended and a
-// connection that died look the same from here.
+// connection that died look the same from here. With no idle time (0) only the
+// end of the input removes them.
 //
 // A real file at the path is never replaced, and a link that a newer session
 // has pointed elsewhere is left to it.
@@ -156,12 +157,17 @@ trap 'rm -f "$mem"; [ "$(readlink "$link" 2>/dev/null)" != "$mem" ] || rm -f "$l
 head -c "$size" > "$mem"
 ln -sfn "$mem" "$link"
 echo ready
-while IFS= read -r -t "$idle" _; do :; done
+if [ "$idle" -gt 0 ]; then
+  while IFS= read -r -t "$idle" _; do :; done
+else
+  while IFS= read -r _; do :; done
+fi
 `
 
 // Keep is the command line that holds a secret at rel on the machine. It
 // reads size bytes of content on its standard input, answers "ready", and then
-// expects a line more often than every idle seconds.
+// expects a line more often than every idle seconds; with idle 0 it waits for
+// the input to end, however long that takes.
 func Keep(m config.Machine, home, rel string, size int, idle time.Duration) []string {
 	script := fmt.Sprintf(keeper, shell.QuoteHome("~/"+rel), size, int(idle.Seconds()))
 

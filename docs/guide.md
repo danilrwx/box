@@ -318,6 +318,22 @@ behind a link at the path. They are removed when the session ends, at once if
 box is killed, and within half a minute of a connection that went silent. A file
 that is already at the path is never replaced. The machine needs `bash`.
 
+A connection also goes silent when your computer sleeps. The machine cannot
+tell that from a cable pulled out, so it removes what it holds; when the
+computer wakes and the session is still there, box puts everything back within
+seconds. To leave it on the machine through the silence instead, until the
+session itself ends:
+
+```yaml
+targets:
+  vm:
+    on_silence: keep       # the default is clear
+```
+
+This is a trade: with `keep`, a machine you lost contact with holds your
+secrets for as long as the connection takes to notice it is dead. It applies
+to the [environment variables](#environment-variables) as well.
+
 While the session is open, anything running as you on the machine can read
 them. That is what a session is; the point is that nothing is left after it.
 
@@ -400,6 +416,7 @@ signatures while you are connected; an agent that confirms every use
 | `images` | `false` to keep box's `xclip`, `wl-paste` and `wl-copy` off the machine |
 | `sync` | files kept the same on the machine |
 | `secrets` | files on the machine for the length of a session |
+| `on_silence` | `keep` to leave secrets and variables on the machine while the connection is silent; `clear` (the default) removes and restores them |
 | `env` | variables for programs started with `box-env` |
 | `ssh` | extra arguments for ssh |
 | `start`, `stop` | shell commands that bring the machine up and down |

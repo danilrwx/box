@@ -29,6 +29,16 @@ import (
 // secretIdle is how long a secret outlives a connection that went silent.
 const secretIdle = 30 * time.Second
 
+// silence is how long the machine waits on a silent line before it removes
+// what box holds there; zero for a target that says to keep it.
+func silence(m config.Machine) time.Duration {
+	if m.KeepOnSilence {
+		return 0
+	}
+
+	return secretIdle
+}
+
 // App is box with its edges to the world exposed, so tests can stand in for
 // them.
 type App struct {
@@ -104,7 +114,9 @@ func Main() int {
 		SyncEvery: 3 * time.Second,
 		Secret:    secret,
 		Hold: func(argv []string, content []byte) (func(), error) {
-			return hold(exec.Command(argv[0], argv[1:]...), content, secretIdle/3)
+			start := func(ctx context.Context) *exec.Cmd { return exec.CommandContext(ctx, argv[0], argv[1:]...) }
+
+			return hold(start, content, secretIdle/3)
 		},
 	}
 
@@ -393,7 +405,7 @@ func (a *App) session(args []string) error {
 		if err == nil {
 			var release func()
 
-			argv := ssh.Keep(machine, a.Getenv("HOME"), item.Path, len(content), secretIdle)
+			argv := ssh.Keep(machine, a.Getenv("HOME"), item.Path, len(content), silence(machine))
 			if release, err = a.Hold(argv, content); err == nil {
 				defer release()
 			}

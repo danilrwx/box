@@ -65,6 +65,8 @@ func control(target string) []string {
 
 // world is a box whose ssh and shell only write down what they were asked.
 type world struct {
+	// idle is the silence each keeper was told to bear, in seconds.
+	idle     []string
 	app      *cli.App
 	out, err bytes.Buffer
 	ssh      [][]string
@@ -185,6 +187,7 @@ func newWorld(t *testing.T, configuration string) *world {
 			path := command[strings.Index(command, "link=")+5 : strings.Index(command, " size=")]
 
 			w.events = append(w.events, "hold "+path+" = "+string(content))
+			w.idle = append(w.idle, regexp.MustCompile(` idle=(\d+)`).FindStringSubmatch(command)[1])
 
 			return func() { w.events = append(w.events, "release "+path) }, nil
 		},
@@ -529,6 +532,30 @@ func TestNoVariablesNoWrapper(t *testing.T) {
 
 	if len(w.pushed) != 0 {
 		t.Errorf("pushed %q", w.pushed)
+	}
+}
+
+// What box holds is removed after half a minute of silence, unless the target
+// says to keep it.
+func TestSilenceIsTheTargetsChoice(t *testing.T) {
+	for setting, want := range map[string]string{"": "30", "on_silence: clear": "30", "on_silence: keep": "0"} {
+		w := newWorld(t, `
+targets:
+  server:
+    `+setting+`
+    secrets:
+      - {path: ~/.netrc, command: pass show netrc}
+    env:
+      - {name: A, value: b}
+`)
+
+		if code := w.app.Run([]string{"server"}); code != 0 {
+			t.Fatal(w.err.String())
+		}
+
+		if !reflect.DeepEqual(w.idle, []string{want, want}) {
+			t.Errorf("%q: the keepers were given %q", setting, w.idle)
+		}
 	}
 }
 

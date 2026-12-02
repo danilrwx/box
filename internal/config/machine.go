@@ -71,6 +71,9 @@ type Machine struct {
 	Secrets []Secret
 	// Env are the variables box-env gives a program, in the order written.
 	Env []Variable
+	// KeepOnSilence leaves the secrets and the variables on the machine while
+	// the connection is silent.
+	KeepOnSilence bool
 }
 
 // Sudo is where a password may be needed on the way to a machine.
@@ -527,6 +530,14 @@ func (t Target) finish(m Machine) (Machine, error) {
 		}
 
 		m.Env = append(m.Env, variable)
+	}
+
+	switch t.OnSilence {
+	case "", "clear":
+	case "keep":
+		m.KeepOnSilence = true
+	default:
+		return Machine{}, fmt.Errorf(`on_silence %q: use "clear" or "keep"`, t.OnSilence)
 	}
 
 	switch {

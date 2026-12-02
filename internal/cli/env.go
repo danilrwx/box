@@ -57,7 +57,7 @@ func (a *App) variables(machine config.Machine) (release func()) {
 
 	content := env.Render(strconv.FormatInt(time.Now().UnixNano(), 36), vars)
 
-	release, err := a.Hold(ssh.Keep(machine, home, env.File, len(content), secretIdle), content)
+	release, err := a.Hold(ssh.Keep(machine, home, env.File, len(content), silence(machine)), content)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "box: env: %v\n", err)
 

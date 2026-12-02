@@ -329,6 +329,28 @@ targets:
 	}
 }
 
+func TestOnSilence(t *testing.T) {
+	for text, want := range map[string]bool{
+		"targets: {a: }":                    false,
+		"targets: {a: {on_silence: clear}}": false,
+		"targets: {a: {on_silence: keep}}":  true,
+	} {
+		file, err := config.Parse(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		machine, err := file.Machine("a")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if machine.KeepOnSilence != want {
+			t.Errorf("%s: KeepOnSilence = %v", text, machine.KeepOnSilence)
+		}
+	}
+}
+
 func TestSecrets(t *testing.T) {
 	file, err := config.Parse(`
 targets:
@@ -424,6 +446,7 @@ func TestParseRefuses(t *testing.T) {
 		{"a variable with a value and a command", "targets: {a: {env: [{name: A, value: x, command: y}]}}", "value, or command"},
 		{"a variable listed twice", "targets: {a: {env: [{name: A, value: x}, {name: A, value: y}]}}", "listed twice"},
 		{"a variable in the short spelling", "targets: {a: {env: [{A: x}]}}", `unknown key "A"`},
+		{"a word for silence that box does not know", "targets: {a: {on_silence: forget}}", `use "clear" or "keep"`},
 		{"via nowhere", "targets: {a: {via: b}}", "no such target"},
 		{"via a chain", "targets: {a: {via: b}, b: {via: c}, c: }", "not a chain"},
 		{"via for a local VM", "targets: {a: {type: lima, via: b}, b: }", "via does not work for the lima type"},

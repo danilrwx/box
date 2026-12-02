@@ -15,6 +15,7 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,6 +52,11 @@ func (m machine) keeper(rel string, size int, idle time.Duration) *exec.Cmd {
 	return cmd
 }
 
+// starts makes keepers one after another, as hold asks for them.
+func (m machine) starts(rel string, size int, idle time.Duration) func(context.Context) *exec.Cmd {
+	return func(context.Context) *exec.Cmd { return m.keeper(rel, size, idle) }
+}
+
 // held lists what is in memory on the machine.
 func (m machine) held(t *testing.T) []string {
 	t.Helper()
@@ -68,7 +74,7 @@ func TestASecretLivesWhileItIsHeld(t *testing.T) {
 	path := filepath.Join(m.home, ".config", "app", "to ken")
 	content := "s3cret\nwith a second line\n"
 
-	release, err := hold(m.keeper(".config/app/to ken", len(content), 30*time.Second), []byte(content), time.Hour)
+	release, err := hold(m.starts(".config/app/to ken", len(content), 30*time.Second), []byte(content), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +109,7 @@ func TestASecretLivesWhileItIsHeld(t *testing.T) {
 func TestASecretGoesWhenTheLineIsSilent(t *testing.T) {
 	m := newMachine(t)
 
-	release, err := hold(m.keeper(".netrc", 1, time.Second), []byte("x"), time.Hour)
+	release, err := hold(m.starts(".netrc", 1, time.Second), []byte("x"), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,11 +134,81 @@ func TestASecretGoesWhenTheLineIsSilent(t *testing.T) {
 	}
 }
 
+// The computer slept and the machine let the secret go. Awake again, box puts
+// it back without being asked.
+func TestASecretComesBackAfterTheSilence(t *testing.T) {
+	m := newMachine(t)
+	path := filepath.Join(m.home, ".netrc")
+
+	// A beat far longer than the idle time: every beat finds the keeper gone.
+	release, err := hold(m.starts(".netrc", 3, time.Second), []byte("one"), 2500*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gone, back := false, false
+
+	for range 600 {
+		_, err := os.Lstat(path)
+
+		switch {
+		case !gone && os.IsNotExist(err):
+			gone = true
+		case gone && err == nil:
+			back = true
+		}
+
+		if back {
+			break
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if !gone || !back {
+		t.Fatalf("gone %v, back %v", gone, back)
+	}
+
+	if got, _ := os.ReadFile(path); string(got) != "one" {
+		t.Errorf("what came back is %q", got)
+	}
+
+	release()
+
+	if _, err := os.Lstat(path); !os.IsNotExist(err) || len(m.held(t)) != 0 {
+		t.Errorf("released, and the secret is still there")
+	}
+}
+
+// A target may say to keep what it holds through a silence: then only the end
+// of the session removes it.
+func TestASecretIsKeptThroughTheSilenceWhenAskedTo(t *testing.T) {
+	m := newMachine(t)
+	path := filepath.Join(m.home, ".netrc")
+
+	release, err := hold(m.starts(".netrc", 1, 0), []byte("x"), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	time.Sleep(1500 * time.Millisecond)
+
+	if _, err := os.Lstat(path); err != nil {
+		t.Errorf("silence removed it: %v", err)
+	}
+
+	release()
+
+	if _, err := os.Lstat(path); !os.IsNotExist(err) || len(m.held(t)) != 0 {
+		t.Errorf("released, and the secret is still there")
+	}
+}
+
 // And while we keep talking it stays, well past the idle time.
 func TestASecretStaysWhileTheLineIsAlive(t *testing.T) {
 	m := newMachine(t)
 
-	release, err := hold(m.keeper(".netrc", 1, time.Second), []byte("x"), 100*time.Millisecond)
+	release, err := hold(m.starts(".netrc", 1, time.Second), []byte("x"), 100*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +230,7 @@ func TestARealFileIsNotReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := hold(m.keeper(".netrc", 1, time.Second), []byte("x"), time.Hour)
+	_, err := hold(m.starts(".netrc", 1, time.Second), []byte("x"), time.Hour)
 	if err == nil || !strings.Contains(err.Error(), "will not replace") {
 		t.Fatalf("hold = %v", err)
 	}
@@ -170,12 +246,12 @@ func TestTheLaterSessionKeepsThePath(t *testing.T) {
 	m := newMachine(t)
 	path := filepath.Join(m.home, ".netrc")
 
-	first, err := hold(m.keeper(".netrc", 3, 30*time.Second), []byte("one"), time.Hour)
+	first, err := hold(m.starts(".netrc", 3, 30*time.Second), []byte("one"), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	second, err := hold(m.keeper(".netrc", 3, 30*time.Second), []byte("two"), time.Hour)
+	second, err := hold(m.starts(".netrc", 3, 30*time.Second), []byte("two"), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

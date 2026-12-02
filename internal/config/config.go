@@ -97,6 +97,13 @@ type Target struct {
 	// machine and are gone when the session ends or the connection is lost.
 	Secrets []SecretEntry `yaml:"secrets"`
 
+	// OnSilence says what becomes of the secrets and the variables when the
+	// connection goes silent, as it does while this computer sleeps: "clear" (the
+	// default) removes them from the machine after half a minute and puts them
+	// back when the connection is heard again, "keep" leaves them there until the
+	// session ends.
+	OnSilence string `yaml:"on_silence"`
+
 	// Env are environment variables for programs on the machine, there while a
 	// session is open: a name, and a value or the command on this computer that
 	// prints it. A program gets them when it is started through box-env.

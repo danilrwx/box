@@ -17,6 +17,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -25,10 +26,17 @@ import (
 	"time"
 )
 
-// hold starts cmd, a keeper on the machine (ssh.Keep), hands it the content and
-// keeps it alive with a line every beat. The returned function lets go: the
-// keeper sees its input end and removes the secret.
-func hold(cmd *exec.Cmd, content []byte, beat time.Duration) (func(), error) {
+// keeping is one keeper running on the machine (ssh.Keep), with the content in
+// its hands.
+type keeping struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+}
+
+// keep starts a keeper and hands it the content. The keeper says "ready" once
+// the secret is in place; anything else is it giving up, with the reason on
+// stderr.
+func keep(cmd *exec.Cmd, content []byte) (*keeping, error) {
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -47,8 +55,6 @@ func hold(cmd *exec.Cmd, content []byte, beat time.Duration) (func(), error) {
 		return nil, err
 	}
 
-	// The keeper says "ready" once the secret is in place; anything else is it
-	// giving up, with the reason on stderr.
 	_, err = stdin.Write(content)
 
 	if answer, _ := bufio.NewReader(stdout).ReadString('\n'); err != nil || answer != "ready\n" {
@@ -56,6 +62,39 @@ func hold(cmd *exec.Cmd, content []byte, beat time.Duration) (func(), error) {
 		_ = cmd.Wait()
 
 		return nil, errors.New(firstLine(complaint.String(), "the machine did not take it"))
+	}
+
+	return &keeping{cmd: cmd, stdin: stdin}, nil
+}
+
+// alive tells the keeper we are still here. It fails once the keeper is gone.
+func (k *keeping) alive() bool {
+	_, err := io.WriteString(k.stdin, "\n")
+
+	return err == nil
+}
+
+// end lets go: the keeper sees its input end and removes the secret.
+func (k *keeping) end() {
+	_ = k.stdin.Close()
+	_ = k.cmd.Wait()
+}
+
+// hold puts the content on the machine with a keeper that start makes, and
+// keeps the keeper alive with a line every beat. The returned function lets go.
+//
+// A keeper that is gone while we are still here gave up on a line that went
+// silent: the computer slept, or the network was away for a while. The content
+// is then put back, again with every beat until it is there, so that waking up
+// is enough to have it again.
+func hold(start func(context.Context) *exec.Cmd, content []byte, beat time.Duration) (func(), error) {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	keeper, err := keep(start(ctx), content)
+	if err != nil {
+		cancel()
+
+		return nil, err
 	}
 
 	stop, stopped := make(chan struct{}), make(chan struct{})
@@ -69,21 +108,32 @@ func hold(cmd *exec.Cmd, content []byte, beat time.Duration) (func(), error) {
 		for {
 			select {
 			case <-stop:
+				if keeper != nil {
+					keeper.end()
+				}
+
 				return
 			case <-ticker.C:
-				if _, err := io.WriteString(stdin, "\n"); err != nil {
-					return
+				if keeper != nil && keeper.alive() {
+					continue
 				}
+
+				if keeper != nil {
+					keeper.end()
+				}
+
+				// A connection that is still away fails here, or is cut short
+				// by the release below; the next beat tries again.
+				keeper, _ = keep(start(ctx), content)
 			}
 		}
 	}()
 
 	return func() {
+		// Whatever is being started now is not waited for.
+		cancel()
 		close(stop)
 		<-stopped
-
-		_ = stdin.Close()
-		_ = cmd.Wait()
 	}, nil
 }
 
