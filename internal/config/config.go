@@ -32,7 +32,7 @@ import (
 
 // Reserved are the words box takes for itself; a target cannot have one as its
 // name.
-var Reserved = []string{"ls", "list", "up", "down", "version", "help", "h", "completion"}
+var Reserved = []string{"ls", "list", "up", "down", "default", "version", "help", "h", "completion"}
 
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
@@ -209,8 +209,50 @@ func (f *File) DefaultName() (string, error) {
 	case len(f.Targets) == 0:
 		return "", errors.New("no targets are configured")
 	default:
-		return "", errors.New(`several targets and no default: set "default: NAME"`)
+		return "", errors.New(`several targets and no default: choose one with "box default TARGET"`)
 	}
+}
+
+var defaultLineRE = regexp.MustCompile(`(?m)^default:[^#\n]*?([ \t]+#[^\n]*)?$`)
+
+// WithDefault returns the configuration text with name as the target of a bare
+// "box". Only that one line changes, or is added at the top: the rest of the
+// file, comments and all, is the user's and stays as written.
+func WithDefault(text, name string) (string, error) {
+	file, err := Parse(text)
+	if err != nil {
+		return "", err
+	}
+
+	if _, ok := file.Targets[name]; !ok {
+		return "", fmt.Errorf("there is no target %q", name)
+	}
+
+	line := "default: " + name
+
+	if defaultLineRE.MatchString(text) {
+		done := false
+
+		// The first such line is the key; a later one would be inside a block.
+		text = defaultLineRE.ReplaceAllStringFunc(text, func(old string) string {
+			if done {
+				return old
+			}
+
+			done = true
+
+			return line + defaultLineRE.FindStringSubmatch(old)[1]
+		})
+	} else {
+		text = line + "\n\n" + text
+	}
+
+	// What is written must read back as what was asked for.
+	if changed, err := Parse(text); err != nil || changed.Default != name {
+		return "", fmt.Errorf("could not set the default in this file; write %q in it by hand", line)
+	}
+
+	return text, nil
 }
 
 func (f *File) check() error {

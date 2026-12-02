@@ -52,6 +52,8 @@ type App struct {
 	Attach func(argv []string, onCopy func(text []byte) bool) (int, error)
 	// Local runs a shell line on this computer.
 	Local func(line string) error
+	// WriteFile replaces a file of this computer, whole or not at all.
+	WriteFile func(path string, content []byte) error
 	// Push runs the command argv with content on its standard input.
 	Push func(argv []string, content []byte) error
 	// ReadFile reads a file of this computer.
@@ -101,15 +103,16 @@ func Main() int {
 		Proxy: func(argv []string, password string) (int, error) {
 			return proxy(argv, password, os.Stdin, os.Stdout, terminal())
 		},
-		Stdout:   os.Stdout,
-		Stderr:   os.Stderr,
-		Getenv:   os.Getenv,
-		LookPath: exec.LookPath,
-		GOOS:     runtime.GOOS,
-		Attach:   attach,
-		Local:    local,
-		Push:     push,
-		ReadFile: os.ReadFile,
+		Stdout:    os.Stdout,
+		Stderr:    os.Stderr,
+		Getenv:    os.Getenv,
+		LookPath:  exec.LookPath,
+		GOOS:      runtime.GOOS,
+		Attach:    attach,
+		Local:     local,
+		Push:      push,
+		ReadFile:  os.ReadFile,
+		WriteFile: replaceFile,
 
 		SyncEvery: 3 * time.Second,
 		Secret:    secret,
@@ -195,6 +198,15 @@ func (a *App) command() *ucli.Command {
 				Usage:   "the configured targets",
 				Action: func(_ context.Context, cmd *ucli.Command) error {
 					return a.list(cmd.Args().Slice())
+				},
+			},
+			{
+				Name:          "default",
+				Usage:         "show the target of a bare \"box\", or make TARGET that",
+				ArgsUsage:     "[TARGET]",
+				ShellComplete: a.completeTargets,
+				Action: func(_ context.Context, cmd *ucli.Command) error {
+					return a.fallback(cmd.Args().Slice())
 				},
 			},
 			target("up", "bring the machine up"),
@@ -290,6 +302,42 @@ func (a *App) list(args []string) error {
 	}
 
 	return table.Flush()
+}
+
+// fallback shows the target a bare "box" goes to, or makes another one that.
+func (a *App) fallback(args []string) error {
+	if len(args) > 1 {
+		return errors.New("usage: box default [TARGET]")
+	}
+
+	file, path, err := a.file()
+	if err != nil {
+		return err
+	}
+
+	if len(args) == 0 {
+		name, err := file.DefaultName()
+		if err != nil {
+			return err
+		}
+
+		fmt.Fprintln(a.Stdout, name)
+
+		return nil
+	}
+
+	// As config.Load reads it: the file itself, not what a session syncs.
+	text, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	changed, err := config.WithDefault(string(text), args[0])
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+
+	return a.WriteFile(path, []byte(changed))
 }
 
 func (a *App) power(command string, args []string) error {
@@ -484,4 +532,42 @@ func local(line string) error {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
 
 	return cmd.Run()
+}
+
+// replaceFile writes content beside path and moves it into place, with the
+// mode the file had.
+func replaceFile(path string, content []byte) error {
+	mode := fs.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+
+	// Through a link too: a configuration kept in another place stays a link.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".box-*")
+	if err != nil {
+		return err
+	}
+
+	// Gone already when the rename worked.
+	defer func() { _ = os.Remove(tmp.Name()) }()
+
+	if _, err := tmp.Write(content); err != nil {
+		_ = tmp.Close()
+
+		return err
+	}
+
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
+		return err
+	}
+
+	return os.Rename(tmp.Name(), path)
 }

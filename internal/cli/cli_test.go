@@ -158,6 +158,7 @@ func newWorld(t *testing.T, configuration string) *world {
 
 			return nil
 		},
+		WriteFile: func(path string, content []byte) error { return os.WriteFile(path, content, 0o600) },
 		ReadFile: func(path string) ([]byte, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -556,6 +557,50 @@ targets:
 		if !reflect.DeepEqual(w.idle, []string{want, want}) {
 			t.Errorf("%q: the keepers were given %q", setting, w.idle)
 		}
+	}
+}
+
+// A bare "box" goes to the default target, and "box default" names it or
+// makes another one that, leaving the rest of the file as it was written.
+func TestTheDefaultTargetIsShownAndSet(t *testing.T) {
+	const written = `# my machines
+default: vm   # the one on this computer
+
+targets:
+  vm:
+    type: lima
+  server:
+    host: server.example.com   # default: not this line
+`
+
+	w := newWorld(t, written)
+	path, _ := config.Path(w.app.Getenv)
+
+	if code := w.app.Run([]string{"default"}); code != 0 || w.out.String() != "vm\n" {
+		t.Fatalf("default: %d %q %q", code, w.out.String(), w.err.String())
+	}
+
+	if code := w.app.Run([]string{"default", "server"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	got, _ := os.ReadFile(path)
+	if want := strings.Replace(written, "default: vm   #", "default: server   #", 1); string(got) != want {
+		t.Errorf("the file is now\n%s\nwant\n%s", got, want)
+	}
+
+	// The session of a bare "box" is the new default's.
+	if code := w.app.Run(nil); code != 0 || !strings.Contains(strings.Join(w.ssh[0], " "), "server.example.com") {
+		t.Errorf("a bare box went to %q, %s", w.ssh, w.err.String())
+	}
+
+	// A name that is not a target changes nothing.
+	if code := w.app.Run([]string{"default", "nowhere"}); code == 0 || !strings.Contains(w.err.String(), `no target "nowhere"`) {
+		t.Errorf("an unknown target: %d %q", code, w.err.String())
+	}
+
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, got) {
+		t.Errorf("the file changed: %s", after)
 	}
 }
 

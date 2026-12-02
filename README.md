@@ -159,6 +159,7 @@ box                   the session on the default target
 box TARGET            the session on that target, or on any host ssh knows
 box TARGET SESSION    another session there
 box ls                the configured targets
+box default [TARGET]  the target of a bare "box": show it, or choose it
 box up TARGET         bring the machine up
 box down TARGET       stop it
 box version

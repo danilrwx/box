@@ -34,6 +34,22 @@ targets:
 A target's name is lower-case letters, digits, `-` and `_`. A key box does not
 know is an error with its line, not a setting that silently does nothing.
 
+With several machines, a bare `box` goes to the default one, and the default is
+a command away:
+
+```console
+$ box ls
+  TARGET  TYPE  MACHINE
+* vm      lima  Lima instance default
+  server  ssh   host server
+$ box default server
+$ box default
+server
+```
+
+`box default TARGET` changes that one line of the file, or adds it at the top;
+everything else in the file, comments included, stays as you wrote it.
+
 ## Kinds of machine
 
 box has one interface: a machine with an SSH server. The `type` of a target says

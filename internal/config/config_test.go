@@ -351,6 +351,26 @@ func TestOnSilence(t *testing.T) {
 	}
 }
 
+func TestWithDefault(t *testing.T) {
+	for _, test := range []struct{ name, text, want string }{
+		{"a line that is there", "default: a\ntargets: {a: , b: }\n", "default: b\ntargets: {a: , b: }\n"},
+		{"with a comment", "default: a  # home\ntargets: {a: , b: }\n", "default: b  # home\ntargets: {a: , b: }\n"},
+		{"no line yet", "# mine\ntargets:\n  a:\n  b:\n", "default: b\n\n# mine\ntargets:\n  a:\n  b:\n"},
+		{"the same word deeper in", "targets:\n  a:\n  b:\n    dir: ~/default\n", "default: b\n\ntargets:\n  a:\n  b:\n    dir: ~/default\n"},
+	} {
+		got, err := config.WithDefault(test.text, "b")
+		if err != nil || got != test.want {
+			t.Errorf("%s: %q, %v", test.name, got, err)
+		}
+	}
+
+	for _, text := range []string{"targets: {a: }\n", "", "targets: [broken\n"} {
+		if got, err := config.WithDefault(text, "b"); err == nil {
+			t.Errorf("%q gave %q", text, got)
+		}
+	}
+}
+
 func TestSecrets(t *testing.T) {
 	file, err := config.Parse(`
 targets:
