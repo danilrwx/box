@@ -41,7 +41,7 @@ func machine(t *testing.T, vars []env.Var) (home, wrapper string) {
 	}
 
 	if vars != nil {
-		if err := os.WriteFile(filepath.Join(home, env.File), env.Render(vars), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(home, env.File), env.Render("s0", vars), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -111,8 +111,8 @@ func TestWithoutASession(t *testing.T) {
 }
 
 func TestRenderIsOneLineForEach(t *testing.T) {
-	got := string(env.Render([]env.Var{{Name: "A", Value: "1"}, {Name: "B", Value: "2"}}))
-	if got != "# box: A B\nexport A='1'\nexport B='2'\n" {
+	got := string(env.Render("s0", []env.Var{{Name: "A", Value: "1"}, {Name: "B", Value: "2"}}))
+	if got != "# box: s0 A B\nexport A='1'\nexport B='2'\n" {
 		t.Errorf("Render = %q", got)
 	}
 }
@@ -133,7 +133,7 @@ func TestTheHookFollowsTheSession(t *testing.T) {
 			// A session's file is a link into memory, new for each session.
 			session := func(n string, vars []env.Var) string {
 				mem := filepath.Join(home, "mem"+n)
-				if err := os.WriteFile(mem, env.Render(vars), 0o600); err != nil {
+				if err := os.WriteFile(mem, env.Render("s"+n, vars), 0o600); err != nil {
 					t.Fatal(err)
 				}
 
@@ -142,9 +142,11 @@ func TestTheHookFollowsTheSession(t *testing.T) {
 
 			show := `printf '%s|%s|%s\n' "${A-unset}" "${B-unset}" "${MINE-unset}"` + "\n"
 			// prompt is what the shell does before a prompt, here by hand.
+			// zsh looks before a command only when a person types it; here the
+			// test does the looking. bash looks before every command by itself.
 			prompt := "_box_env\n"
 			if shell == "bash" {
-				prompt = `eval "$PROMPT_COMMAND"` + "\n"
+				prompt = ""
 			}
 
 			script := "MINE=kept\n" +
@@ -152,15 +154,18 @@ func TestTheHookFollowsTheSession(t *testing.T) {
 				session("1", []env.Var{{Name: "A", Value: "it's one"}, {Name: "B", Value: "two\nlines"}}) + prompt + show +
 				session("2", []env.Var{{Name: "A", Value: "again"}}) + prompt + show +
 				"rm " + file + "\n" + prompt + show +
+				session("3", nil) + prompt + show +
 				"false\n" + prompt + "echo rc=$?\n" +
-				`eval "$(` + wrapper + ` --hook)"` + "\n" + `echo "hooks=$(printf %s "${PROMPT_COMMAND-}${precmd_functions-}" | grep -o _box_env | wc -l | tr -d ' ')"` + "\n"
+				"true one two\n" + `echo "last=$_"` + "\n" +
+				`eval "$(` + wrapper + ` --hook)"` + "\n" + `echo "hooks=$(printf %s "${PROMPT_COMMAND-}${precmd_functions-}" | tr ' ' '\n' | grep -c _box_env | tr -d ' ')"` + "\n"
 
 			got := run(t, home, shell, "-c", script)
 			want := "unset|unset|kept\n" +
 				"it's one|two\nlines|kept\n" +
 				"again|unset|kept\n" +
 				"unset|unset|kept\n" +
-				"rc=1\nhooks=1\n"
+				"unset|unset|kept\n" +
+				"rc=1\nlast=two\nhooks=1\n"
 
 			if got != want {
 				t.Errorf("the shell saw\n%s\nwant\n%s", got, want)

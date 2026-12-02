@@ -17,6 +17,8 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"strconv"
+	"time"
 
 	"github.com/danilrwx/box/internal/config"
 	"github.com/danilrwx/box/internal/env"
@@ -53,7 +55,7 @@ func (a *App) variables(machine config.Machine) (release func()) {
 		fmt.Fprintf(a.Stderr, "box: env: %v\n", err)
 	}
 
-	content := env.Render(vars)
+	content := env.Render(strconv.FormatInt(time.Now().UnixNano(), 36), vars)
 
 	release, err := a.Hold(ssh.Keep(machine, home, env.File, len(content), secretIdle), content)
 	if err != nil {

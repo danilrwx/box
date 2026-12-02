@@ -331,10 +331,15 @@ On the machine, add one line to `~/.bashrc` or `~/.zshrc`:
 eval "$(box-env --hook)"
 ```
 
-Every shell then has the variables while a session is open. Before each prompt
-the shell looks again: after you leave, or after the connection dies, they are
-unset at the next prompt, in every pane a multiplexer kept alive; when you come
-back they return, with new values if those changed.
+Every shell then has the variables while a session is open. The shell looks
+again before each command: after you leave, or after the connection dies, the
+next command in any pane a multiplexer kept alive no longer has them; when you
+come back they return, with new values if those changed. The looking starts no
+programs, so it costs nothing.
+
+In bash this takes the `DEBUG` trap. If something of yours already has it, box
+leaves it alone and looks before each prompt only: the first command after a
+session came or went then still sees the old state.
 
 A variable cannot be taken back from a program that is already running: what
 you started keeps its copy until it exits. That is why box does not put the

@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -497,11 +498,14 @@ targets:
 	}
 
 	want := []string{
-		`hold "$HOME"/'.local/state/box/env' = # box: LOOP_SERVER LOOP_TOKEN` + "\n" + `export LOOP_SERVER='https://chat.example.org'` + "\n" +
+		`hold "$HOME"/'.local/state/box/env' = # box: SESSION LOOP_SERVER LOOP_TOKEN` + "\n" + `export LOOP_SERVER='https://chat.example.org'` + "\n" +
 			"export LOOP_TOKEN='first\nsecond'\n",
 		`session with password ""`,
 		`release "$HOME"/'.local/state/box/env'`,
 	}
+	// Each session marks its file with a name of its own.
+	w.events[0] = regexp.MustCompile(`# box: \S+ `).ReplaceAllString(w.events[0], "# box: SESSION ")
+
 	if !reflect.DeepEqual(w.events, want) {
 		t.Errorf("events\n got %q\nwant %q", w.events, want)
 	}

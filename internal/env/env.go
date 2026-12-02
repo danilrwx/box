@@ -46,15 +46,22 @@ type Var struct {
 
 // Render writes the variables as a file for a POSIX shell to read: one
 // "export NAME='value'" for each. A value may hold anything, quotes and line
-// feeds included. The first line lists the names, for a shell that will have
-// to unset them one day.
-func Render(vars []Var) []byte {
+// feeds included.
+//
+// The first line is for a shell that follows the file: session, which differs
+// from one session to the next, so that the shell sees a new file without
+// reading it all, and the names, which it will have to unset one day.
+func Render(session string, vars []Var) []byte {
 	var file strings.Builder
 
-	file.WriteString("# box:")
+	file.WriteString("# box: " + session + " ")
 
-	for _, v := range vars {
-		file.WriteString(" " + v.Name)
+	for i, v := range vars {
+		if i > 0 {
+			file.WriteString(" ")
+		}
+
+		file.WriteString(v.Name)
 	}
 
 	file.WriteString("\n")
