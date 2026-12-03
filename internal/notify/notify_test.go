@@ -95,7 +95,23 @@ func newMachine(t *testing.T) *machine {
 		t.Skip("no bash")
 	}
 
-	return &machine{t: t, home: t.TempDir(), run: t.TempDir()}
+	m := &machine{t: t, home: t.TempDir(), run: t.TempDir()}
+
+	// Whatever the computer the tests run on has installed, the machine has a
+	// notify-send with nobody to tell and an xdg-open with nothing to open
+	// with, and they say so the way the real ones do.
+	dir := filepath.Join(m.home, "real")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, code := range map[string]string{"notify-send": "1", "xdg-open": "3"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit "+code+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return m
 }
 
 func (m *machine) env(more ...string) []string {
@@ -423,7 +439,7 @@ func TestAWebAddressIsOpenedOnThisComputer(t *testing.T) {
 	}
 
 	// Not a web address, a display on the machine, no session: the machine's
-	// own xdg-open has it, and there is none here.
+	// own xdg-open has it.
 	for name, call := range map[string]func() int{
 		"a file":         func() int { return m.call(nil, "xdg-open", "/etc/passwd") },
 		"another scheme": func() int { return m.call(nil, "xdg-open", "file:///etc/passwd") },
@@ -524,7 +540,7 @@ func TestAPictureIsSentHomeAndWhatComesAfterStillArrives(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 
-	// Not a picture: the machine's own xdg-open has it, and there is none.
+	// Not a picture: the machine's own xdg-open has it.
 	if code := m.call(nil, "xdg-open", script); code != 3 {
 		t.Errorf("a script: exit %d", code)
 	}
