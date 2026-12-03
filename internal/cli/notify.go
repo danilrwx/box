@@ -17,7 +17,10 @@ package cli
 import (
 	"context"
 	"html"
+	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/danilrwx/box/internal/notify"
@@ -32,8 +35,9 @@ func notifyChannel(argv []string, home notify.Home) (func(), error) {
 }
 
 // opening is the command line of this computer that opens a web address in
-// the browser; nil where there is nothing to open it with.
-func opening(goos string, lookPath func(string) (string, error), address string) []string {
+// the browser, or a file in its viewer; nil where there is nothing to open
+// with.
+func opening(goos string, lookPath func(string) (string, error), what string) []string {
 	name := "xdg-open"
 	if goos == "darwin" {
 		name = "open"
@@ -43,7 +47,7 @@ func opening(goos string, lookPath func(string) (string, error), address string)
 		return nil
 	}
 
-	return []string{name, address}
+	return []string{name, what}
 }
 
 // browser opens web addresses on this computer, or is nil where it cannot.
@@ -60,6 +64,74 @@ func browser(goos string, lookPath func(string) (string, error)) func(string) {
 
 		_ = exec.CommandContext(ctx, argv[0], argv[1:]...).Run()
 	}
+}
+
+// opened is how long a file the machine sent is kept here: long enough to look
+// at it, and gone the day after.
+const opened = 24 * time.Hour
+
+// viewer keeps a media file the machine sent, private to the user and under a
+// name the machine did not choose the place of, and opens it with what this
+// computer shows such files with. It is nil where there is nothing to open
+// with, or nowhere to keep it.
+func viewer(goos string, lookPath func(string) (string, error), cacheDir func() (string, error)) func(string, io.Reader) {
+	cache, err := cacheDir()
+	if err != nil || opening(goos, lookPath, "") == nil {
+		return nil
+	}
+
+	dir := filepath.Join(cache, "box", "opened")
+
+	return func(name string, content io.Reader) {
+		path, err := keepFile(dir, name, content, time.Now())
+		if err != nil {
+			return
+		}
+
+		argv := opening(goos, lookPath, path)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		_ = exec.CommandContext(ctx, argv[0], argv[1:]...).Run()
+	}
+}
+
+// keepFile writes content as name in a directory of its own under dir, and
+// removes what was kept there more than a day ago.
+func keepFile(dir, name string, content io.Reader, now time.Time) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+
+	if old, err := os.ReadDir(dir); err == nil {
+		for _, entry := range old {
+			if info, err := entry.Info(); err == nil && now.Sub(info.ModTime()) > opened {
+				_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
+			}
+		}
+	}
+
+	own, err := os.MkdirTemp(dir, "*")
+	if err != nil {
+		return "", err
+	}
+
+	path := filepath.Join(own, filepath.Base(name))
+
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+
+	if _, err := io.Copy(file, content); err != nil {
+		_ = file.Close()
+		_ = os.RemoveAll(own)
+
+		return "", err
+	}
+
+	return path, file.Close()
 }
 
 // macOS shows what a script asks it to. The text comes as arguments and never

@@ -16,8 +16,12 @@ package cli
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/danilrwx/box/internal/notify"
 )
@@ -67,5 +71,50 @@ func TestAPageIsOpenedWithThisComputersOwnOpener(t *testing.T) {
 
 	if browser("linux", missing) != nil || browser("linux", found) == nil {
 		t.Error("whether there is something to open with was not told apart")
+	}
+}
+
+// A file the machine sent is kept privately, alone in a directory, and what
+// was kept the day before is gone.
+func TestAFileOfTheMachineIsKeptForADay(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "opened")
+	now := time.Now()
+
+	old, err := keepFile(dir, "old.jpg", strings.NewReader("old"), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	yesterday := now.Add(-25 * time.Hour)
+	if err := os.Chtimes(filepath.Dir(old), yesterday, yesterday); err != nil {
+		t.Fatal(err)
+	}
+
+	path, err := keepFile(dir, "../../photo.jpg", strings.NewReader("pixels"), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if filepath.Base(path) != "photo.jpg" || filepath.Dir(filepath.Dir(path)) != dir {
+		t.Errorf("kept at %s", path)
+	}
+
+	if text, _ := os.ReadFile(path); string(text) != "pixels" {
+		t.Errorf("kept %q", text)
+	}
+
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", info.Mode())
+	}
+
+	if _, err := os.Stat(old); err == nil {
+		t.Error("yesterday's file is still there")
+	}
+
+	found := func(string) (string, error) { return "/usr/bin/it", nil }
+	nowhere := func() (string, error) { return "", errors.New("no home") }
+
+	if viewer("darwin", found, nowhere) != nil {
+		t.Error("a viewer with nowhere to keep files")
 	}
 }

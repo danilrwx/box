@@ -14,7 +14,8 @@
 
 // Package notify brings what programs on the machine have for the one sitting
 // at this computer: a notification, a build that is done or a message that
-// arrived, and a web address to open in the browser.
+// arrived, a web address to open in the browser, and a picture or a film to
+// look at.
 //
 // Such a program runs notify-send or xdg-open, and a machine reached over ssh
 // has nobody to show anything to. box puts scripts under those names on the
@@ -26,6 +27,7 @@ package notify
 import (
 	"bufio"
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -60,10 +62,56 @@ func Server(idle time.Duration, notifications, links bool) string {
 
 	return strings.NewReplacer(
 		"@NOTIFY@", strings.TrimRight(shim, "\n"),
-		"@OPEN@", strings.TrimRight(opener, "\n"),
+		"@OPEN@", strings.TrimRight(strings.Replace(opener, "@MEDIA@", strings.Join(media, "|"), 1), "\n"),
 		"@NAMES@", strings.Join(names, " "),
 		"@IDLE@", strconv.Itoa(int(idle.Seconds())),
+		"@LIMIT@", strconv.Itoa(MaxFile),
 	).Replace(server)
+}
+
+// MaxFile is the largest file the machine may send to be opened.
+const MaxFile = 2 << 30
+
+// media are the kinds of file this computer opens for the machine, by the end
+// of the name: pictures, films, recordings and PDFs, which a viewer shows.
+// Nothing that runs, and nothing a browser would run.
+var media = []string{
+	"jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "tiff",
+	"mp4", "mov", "mkv", "webm", "avi", "m4v",
+	"mp3", "ogg", "oga", "opus", "m4a", "wav", "flac",
+	"pdf",
+}
+
+// MediaName makes the name a file of the machine is kept under here, or says
+// that it is not one of the kinds this computer opens. Nothing of the path the
+// machine gave survives but the last part, without what a name should not have.
+func MediaName(name string) (string, bool) {
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || strings.ContainsRune(`/\:`, r) {
+			return '_'
+		}
+
+		return r
+	}, name)
+
+	name = strings.TrimLeft(strings.TrimSpace(name), ".-")
+	if runes := []rune(name); len(runes) > 120 {
+		name = string(runes[len(runes)-120:])
+	}
+
+	dot := strings.LastIndexByte(name, '.')
+	if dot <= 0 {
+		return "", false
+	}
+
+	kind := strings.ToLower(name[dot+1:])
+	for _, known := range media {
+		if kind == known {
+			return name[:dot+1] + kind, true
+		}
+	}
+
+	return "", false
 }
 
 // Home is this computer as the machine may use it. A nil function is something
@@ -73,6 +121,10 @@ type Home struct {
 	Show func(Notice)
 	// Open opens a web address in the browser.
 	Open func(address string)
+	// File opens a picture, a film, a recording or a PDF that the machine
+	// sent, with what this computer shows such things with. name is safe to
+	// keep it under; content is all of it.
+	File func(name string, content io.Reader)
 }
 
 // Notice is one notification as this computer shows it.
@@ -125,9 +177,32 @@ func Serve(in io.Reader, out io.Writer, home Home, beat time.Duration) error {
 	notices := limiter{size: burst, every: refill, tokens: burst, last: time.Now()}
 	links := limiter{size: linkBurst, every: linkRefill, tokens: linkBurst, last: time.Now()}
 
-	lines := bufio.NewScanner(in)
-	for lines.Scan() {
-		line := lines.Text()
+	lines := bufio.NewReader(in)
+
+	for {
+		line, err := lines.ReadString('\n')
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+
+			return err
+		}
+
+		line = strings.TrimSuffix(line, "\n")
+
+		if header, ok := strings.CutPrefix(line, "file "); ok {
+			allowed := false
+			if home.File != nil {
+				_, allowed = links.take(time.Now())
+			}
+
+			if err := receive(lines, header, home.File, allowed); err != nil {
+				return err
+			}
+
+			continue
+		}
 
 		if address, ok := strings.CutPrefix(line, "open "); ok {
 			if home.Open == nil || !webAddress(address) {
@@ -154,8 +229,29 @@ func Serve(in io.Reader, out io.Writer, home Home, beat time.Duration) error {
 			home.Show(notice)
 		}
 	}
+}
 
-	return lines.Err()
+// receive takes a file off the line: "SIZE NAME" was its header, and SIZE
+// bytes follow. They are read to the last one whether or not the file is
+// wanted, or what comes after would be read as lines. A header that makes no
+// sense ends the channel: there is no telling where the next line begins.
+func receive(in *bufio.Reader, header string, open func(string, io.Reader), allowed bool) error {
+	digits, name, _ := strings.Cut(header, " ")
+
+	size, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil || size <= 0 || size > MaxFile {
+		return fmt.Errorf("the machine sent a file of no sensible size: %q", digits)
+	}
+
+	content := io.LimitReader(in, size)
+
+	if kept, ok := MediaName(name); ok && allowed && open != nil {
+		open(kept, content)
+	}
+
+	_, err = io.Copy(io.Discard, content)
+
+	return err
 }
 
 // webAddress says whether the machine may have this opened: an http or https

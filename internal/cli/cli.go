@@ -78,6 +78,9 @@ type App struct {
 	Show func(target string, notice notify.Notice)
 	// Open opens a web address in this computer's browser; nil when it cannot.
 	Open func(address string)
+	// File keeps a media file the machine sent and opens it with this
+	// computer's viewer; nil when it cannot.
+	File func(name string, content io.Reader)
 	// Probe runs the command argv for its exit code.
 	Probe func(argv []string) error
 	// Password asks for a line in the terminal without showing it.
@@ -108,6 +111,7 @@ func Main() int {
 		Notify:   notifyChannel,
 		Show:     shower(runtime.GOOS, exec.LookPath),
 		Open:     browser(runtime.GOOS, exec.LookPath),
+		File:     viewer(runtime.GOOS, exec.LookPath, os.UserCacheDir),
 		Mkdir:    func(path string) error { return os.MkdirAll(path, 0o700) },
 		Probe:    probe,
 		Password: password,
@@ -493,23 +497,23 @@ func (a *App) session(args []string) error {
 
 	// What programs on the machine have for the one sitting here: something to
 	// say, on this screen and under the target's name, and for a target that
-	// was allowed it, a page to open.
+	// was allowed it, a page or a picture to open.
 	var home notify.Home
 
 	if machine.Notifications && a.Show != nil {
 		home.Show = func(notice notify.Notice) { a.Show(machine.Name, notice) }
 	}
 
-	if machine.Links {
-		home.Open = a.Open
+	if machine.Open {
+		home.Open, home.File = a.Open, a.File
 	}
 
-	if home.Show != nil || home.Open != nil {
-		argv := ssh.Notify(machine, a.Getenv("HOME"), notify.Server(secretIdle, home.Show != nil, home.Open != nil))
+	if opens := home.Open != nil || home.File != nil; home.Show != nil || opens {
+		argv := ssh.Notify(machine, a.Getenv("HOME"), notify.Server(secretIdle, home.Show != nil, opens))
 		if release, err := a.Notify(argv, home); err == nil {
 			defer release()
 		} else {
-			fmt.Fprintf(a.Stderr, "box: notifications and links: %v\n", err)
+			fmt.Fprintf(a.Stderr, "box: notifications and opening: %v\n", err)
 		}
 	}
 

@@ -17,6 +17,7 @@ package cli_test
 import (
 	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -116,6 +117,10 @@ func newWorld(t *testing.T, configuration string) *world {
 
 			if home.Open != nil {
 				home.Open("https://example.org/")
+			}
+
+			if home.File != nil {
+				home.File("photo.jpg", strings.NewReader("pixels"))
 			}
 
 			return func() { w.events = append(w.events, "notifications off") }, nil
@@ -935,8 +940,8 @@ func TestNotificationsForTheSession(t *testing.T) {
 
 // A page is opened here only for a target that was allowed it: a machine that
 // opens pages in this browser has to be one you trust.
-func TestLinksOnlyForATargetThatMay(t *testing.T) {
-	config := "targets: {server: , trusted: {links: true, notifications: false}}"
+func TestOpeningOnlyForATargetThatMay(t *testing.T) {
+	config := "targets: {server: , trusted: {open: true, notifications: false}}"
 
 	var opened []string
 
@@ -952,8 +957,12 @@ func TestLinksOnlyForATargetThatMay(t *testing.T) {
 
 	w = newWorld(t, config)
 	w.app.Open = open
+	w.app.File = func(name string, content io.Reader) {
+		text, _ := io.ReadAll(content)
+		opened = append(opened, name+": "+string(text))
+	}
 
-	if code := w.app.Run([]string{"trusted"}); code != 0 || !reflect.DeepEqual(opened, []string{"https://example.org/"}) {
+	if code := w.app.Run([]string{"trusted"}); code != 0 || !reflect.DeepEqual(opened, []string{"https://example.org/", "photo.jpg: pixels"}) {
 		t.Errorf("exit %d, opened %q: %s", code, opened, w.err.String())
 	}
 

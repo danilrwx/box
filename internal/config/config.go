@@ -116,10 +116,10 @@ type Target struct {
 	// Notifications lets programs on the machine show notifications on this
 	// computer. Unset means yes.
 	Notifications *bool `yaml:"notifications"`
-	// Links lets programs on the machine open web addresses in this computer's
-	// browser. Unset means no: a machine that opens pages here has to be one
-	// you trust.
-	Links bool `yaml:"links"`
+	// Open lets programs on the machine open things on this computer: web
+	// addresses in its browser, pictures and films in its viewers. Unset means
+	// no: a machine that opens things here has to be one you trust.
+	Open bool `yaml:"open"`
 
 	// SSH are extra arguments for ssh, before the host.
 	SSH []string `yaml:"ssh"`

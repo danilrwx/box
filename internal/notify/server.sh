@@ -61,6 +61,16 @@ fi
 # From here on the shims may write.
 ln -sfn "$dir" "$run/notify"
 
+# send FILE: its size and name on a line, then exactly that many bytes, whatever
+# becomes of the file meanwhile: box counts them.
+send() {
+  [ -f "$1" ] && [ -r "$1" ] || return 0
+  size=$(wc -c < "$1" | tr -d ' ')
+  [ "$size" -gt 0 ] && [ "$size" -le @LIMIT@ ] || return 0
+  printf 'file %s %s\n' "$size" "${1##*/}"
+  { cat -- "$1"; head -c "$size" /dev/zero; } 2>/dev/null | head -c "$size"
+}
+
 # How long box has been silent is counted in turns of this loop, about two
 # seconds each, and not read off the clock: a laptop that slept wakes with the
 # clock hours ahead, and nobody was silent for those hours.
@@ -68,7 +78,10 @@ idle=@IDLE@
 quiet=0
 while :; do
   if IFS= read -r -t 2 said <&3; then
-    printf '%s\n' "$said"
+    case $said in
+      'file '*) send "${said#file }" ;;
+      *) printf '%s\n' "$said" ;;
+    esac
     continue
   fi
 

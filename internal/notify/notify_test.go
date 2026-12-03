@@ -16,12 +16,14 @@ package notify_test
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +48,13 @@ func (s *shown) show(notice notify.Notice) {
 // open is this computer's browser: an address shows as a notice of its own.
 func (s *shown) open(address string) {
 	s.show(notify.Notice{App: "browser", Title: address})
+}
+
+// file is this computer's viewer: a file shows as a notice of its own, its
+// size for a body.
+func (s *shown) file(name string, content io.Reader) {
+	size, _ := io.Copy(io.Discard, content)
+	s.show(notify.Notice{App: "viewer", Title: name, Body: strconv.FormatInt(size, 10)})
 }
 
 func (s *shown) all() []notify.Notice {
@@ -125,7 +134,7 @@ func (m *machine) session(idle time.Duration) (*shown, func()) {
 	screen, gone := &shown{}, make(chan struct{})
 
 	go func() {
-		_ = notify.Serve(lines, stdin, notify.Home{Show: screen.show, Open: screen.open}, 100*time.Millisecond)
+		_ = notify.Serve(lines, stdin, notify.Home{Show: screen.show, Open: screen.open, File: screen.file}, 100*time.Millisecond)
 		_ = cmd.Wait()
 
 		close(gone)
@@ -493,5 +502,74 @@ func TestOnlyTheScriptsOfTheSessionArePutThere(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(m.home, ".local/bin/xdg-open")); err == nil {
 		t.Error("xdg-open was put there for a session without links")
+	}
+}
+
+func TestAPictureIsSentHomeAndWhatComesAfterStillArrives(t *testing.T) {
+	m := newMachine(t)
+	screen, _ := m.session(time.Minute)
+
+	// Every byte, the zero and the line feeds included, and a name with a space.
+	picture := filepath.Join(m.home, "My Photo.JPG")
+	if err := os.WriteFile(picture, bytes.Repeat([]byte("pixel\n\x00"), 300000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	script := filepath.Join(m.home, "run.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := m.call(nil, "xdg-open", "file://"+picture); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+
+	// Not a picture: the machine's own xdg-open has it, and there is none.
+	if code := m.call(nil, "xdg-open", script); code != 3 {
+		t.Errorf("a script: exit %d", code)
+	}
+
+	m.send(nil, "after the picture")
+
+	want := []notify.Notice{
+		{App: "viewer", Title: "My Photo.jpg", Body: "2100000"},
+		{Urgency: "normal", Title: "after the picture"},
+	}
+	if got := screen.wait(t, 2); !reflect.DeepEqual(got, want) {
+		t.Errorf("shown %+v", got)
+	}
+}
+
+// The machine's end is not taken at its word: a file of a kind that is not
+// opened is read past and left, and one that says no size ends the channel.
+func TestOnlyMediaIsOpenedWhateverTheMachineSends(t *testing.T) {
+	stream := "file 5 run.command\n12345" + "file 3 ../../.ssh/x.png\nabc" + "file 2 page.html\n<>" + "say normal\t\tstill here\t\n"
+
+	screen := &shown{}
+	if err := notify.Serve(strings.NewReader(stream), io.Discard, notify.Home{Show: screen.show, File: screen.file}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []notify.Notice{{App: "viewer", Title: "_.._.ssh_x.png", Body: "3"}, {Urgency: "normal", Title: "still here"}}
+	if got := screen.all(); !reflect.DeepEqual(got, want) {
+		t.Errorf("shown %+v", got)
+	}
+
+	for _, header := range []string{"file -1 a.png\n", "file many a.png\n", "file 99999999999999 a.png\n"} {
+		if err := notify.Serve(strings.NewReader(header+"say normal\t\tlost\t\n"), io.Discard, notify.Home{Show: screen.show, File: screen.file}, time.Hour); err == nil {
+			t.Errorf("%q was read on from", header)
+		}
+	}
+
+	for name, want := range map[string]string{"photo.JPEG": "photo.jpeg", ".hidden.png": "hidden.png", "-rf.mp4": "rf.mp4", "a/b\\c:d.pdf": "a_b_c_d.pdf"} {
+		if got, ok := notify.MediaName(name); !ok || got != want {
+			t.Errorf("%q kept as %q", name, got)
+		}
+	}
+
+	for _, name := range []string{"x", "x.", ".png", "x.sh", "x.png.app", "x.svg", "x.webloc"} {
+		if got, ok := notify.MediaName(name); ok {
+			t.Errorf("%q kept as %q", name, got)
+		}
 	}
 }

@@ -12,7 +12,7 @@ are.
 - [The clipboard](#the-clipboard)
 - [Screenshots](#screenshots)
 - [Notifications](#notifications)
-- [Links](#links)
+- [Opening things at home](#opening-things-at-home)
 - [Files kept in step](#files-kept-in-step)
 - [Secrets for the length of a session](#secrets-for-the-length-of-a-session)
 - [Environment variables](#environment-variables)
@@ -322,32 +322,38 @@ The summary, the body, `--app-name` and `--urgency` travel; the other options
 of `notify-send` are accepted and ignored. The machine needs `bash` 4 or newer
 and `~/.local/bin` on the PATH, as for [screenshots](#screenshots).
 
-## Links
+## Opening things at home
 
-A program on the machine that wants a page opened runs `xdg-open`: a link in a
-chat, the page a command-line tool asks you to sign in on. There is no browser
-there. For a target that says so, box puts a script under that name on the
-machine, and the page opens in your computer's browser:
+A program on the machine that wants something opened runs `xdg-open`: a link in
+a chat, the page a command-line tool asks you to sign in on, a photo somebody
+sent. There is no browser there and no screen. For a target that says so, box
+puts a script under that name on the machine, and the thing opens on your
+computer:
 
 ```yaml
 targets:
   vm:
-    links: true
+    open: true
 ```
+
+- **A web address** opens in your browser. `http` and `https`, nothing else.
+- **A picture, a film, a recording, a PDF** is sent to your computer and
+  opened with what shows such files there. It is kept in your cache directory
+  for a day. Up to 2 GB.
 
 It is off unless asked for, because it is a real permission: whatever runs on
 that machine can then open a page in the browser where you are signed in to
-everything. Give it to machines you trust.
+everything, and hand a file to your viewers. Give it to machines you trust.
 
-- **Only web addresses.** `http` and `https`, nothing else: not a file, not an
-  address that starts a program of your computer. box checks that itself and
-  does not take the machine's word.
+- **Nothing that runs.** A script, a program, an HTML page, a file that starts
+  a program of your computer: none of these is taken, whatever its name says on
+  the machine. box decides by its own list and does not take the machine's
+  word, and the file is kept under a name and in a place box chose.
 - **Only during a session.** Without one the script hands over to the
   machine's real `xdg-open`, if there is one; nothing is kept for later.
 - **Not a flood.** Three at once, and one more every five seconds.
 - **A computer someone sits at keeps its own.** A program that has a display
-  there gets the real `xdg-open`, and so does anything that is not a web
-  address.
+  there gets the real `xdg-open`, and so does anything box does not open.
 
 It travels the same way as [notifications](#notifications), and needs the same
 of the machine.
@@ -498,7 +504,7 @@ signatures while you are connected; an agent that confirms every use
 | `agent` | `true` forwards the SSH agent, `false` forbids it |
 | `images` | `false` to keep box's `xclip`, `wl-paste` and `wl-copy` off the machine |
 | `notifications` | `false` to keep box's `notify-send` off the machine |
-| `links` | `true` to let programs on the machine open web addresses in your browser |
+| `open` | `true` to let programs on the machine open web addresses and media files on your computer |
 | `sync` | files kept the same on the machine |
 | `secrets` | files on the machine for the length of a session |
 | `on_silence` | `keep` to leave secrets and variables on the machine while the connection is silent; `clear` (the default) removes and restores them |
