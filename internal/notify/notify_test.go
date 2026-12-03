@@ -91,8 +91,9 @@ type machine struct {
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("no bash")
+	out, err := exec.Command("bash", "-c", `echo "${BASH_VERSINFO[0]}"`).Output()
+	if err != nil || strings.TrimSpace(string(out)) < "4" {
+		t.Skipf("the machine's end needs bash 4 or newer, this one says %q", strings.TrimSpace(string(out)))
 	}
 
 	m := &machine{t: t, home: t.TempDir(), run: t.TempDir()}
