@@ -19,6 +19,7 @@ import (
 
 	"github.com/danilrwx/box/internal/clipboard"
 	"github.com/danilrwx/box/internal/config"
+	"github.com/danilrwx/box/internal/notify"
 	"github.com/danilrwx/box/internal/osc"
 	"github.com/danilrwx/box/internal/paste"
 	"github.com/danilrwx/box/internal/ssh"
@@ -69,6 +70,12 @@ type App struct {
 	Paste func(argv []string, images paste.Clipboard) (release func(), err error)
 	// Images reads the image on this computer's clipboard; nil when it cannot.
 	Images paste.Clipboard
+	// Notify runs the machine's end of the notification channel with the
+	// command argv and hands what it says to show until release is called.
+	Notify func(argv []string, show func(notify.Notice)) (release func(), err error)
+	// Show puts a notification of the target on this computer's screen; nil
+	// when it cannot.
+	Show func(target string, notice notify.Notice)
 	// Probe runs the command argv for its exit code.
 	Probe func(argv []string) error
 	// Password asks for a line in the terminal without showing it.
@@ -96,6 +103,8 @@ func Main() int {
 	app := &App{
 		Exe:      exe,
 		Paste:    pasteChannel,
+		Notify:   notifyChannel,
+		Show:     shower(runtime.GOOS, exec.LookPath),
 		Mkdir:    func(path string) error { return os.MkdirAll(path, 0o700) },
 		Probe:    probe,
 		Password: password,
@@ -476,6 +485,19 @@ func (a *App) session(args []string) error {
 			defer release()
 		} else {
 			fmt.Fprintf(a.Stderr, "box: images from the clipboard: %v\n", err)
+		}
+	}
+
+	// What programs on the machine have to say, on this screen and under the
+	// target's name.
+	if machine.Notifications && a.Show != nil {
+		argv := ssh.Notify(machine, a.Getenv("HOME"), notify.Server(secretIdle))
+
+		show := func(notice notify.Notice) { a.Show(machine.Name, notice) }
+		if release, err := a.Notify(argv, show); err == nil {
+			defer release()
+		} else {
+			fmt.Fprintf(a.Stderr, "box: notifications: %v\n", err)
 		}
 	}
 

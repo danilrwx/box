@@ -58,19 +58,19 @@ func TestMachine(t *testing.T) {
 
 	want := map[string]config.Machine{
 		"vm": {
-			Name: "vm", Type: "lima", Images: true, Label: "Lima instance default", Destination: "lima-default",
+			Name: "vm", Type: "lima", Images: true, Notifications: true, Label: "Lima instance default", Destination: "lima-default",
 			SSHArgs:     []string{"-F", "~/.lima/default/ssh.config"},
 			Start:       "limactl list --format '{{.Status}}' default | grep -qx Running || limactl start default",
 			Stop:        "limactl stop default",
 			Multiplexer: "auto", Session: "work", Dir: "~/w",
 		},
-		"server": {Name: "server", Type: "ssh", Images: true, Label: "host server", Destination: "server", Multiplex: true, Multiplexer: "auto", Session: "work"},
+		"server": {Name: "server", Type: "ssh", Images: true, Notifications: true, Label: "host server", Destination: "server", Multiplex: true, Multiplexer: "auto", Session: "work"},
 		"build": {
-			Name: "build", Type: "ssh", Images: true, Label: "host build.example.com", Destination: "dev@build.example.com", Multiplex: true,
+			Name: "build", Type: "ssh", Images: true, Notifications: true, Label: "host build.example.com", Destination: "dev@build.example.com", Multiplex: true,
 			SSHArgs: []string{"-J", "jump", "-A"}, Start: "wake build", Multiplexer: "auto", Session: "main",
 		},
 		"cluster": {
-			Name: "cluster", Type: "d8", Images: true, Label: "VM dev in namespace team", Destination: "cloud@dev.team", Multiplex: true,
+			Name: "cluster", Type: "d8", Images: true, Notifications: true, Label: "VM dev in namespace team", Destination: "cloud@dev.team", Multiplex: true,
 			Reach:   "d8 v port-forward --stdio=true %h %p",
 			SSHArgs: []string{"-o", "ProxyCommand=d8 v port-forward --stdio=true %h %p", "-a"}, Multiplexer: "none",
 		},

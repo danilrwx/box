@@ -73,10 +73,17 @@ func (c *channel) close() {
 }
 
 // pasteChannel starts the machine's end of the image channel and answers it
-// from images. If that end goes while the session lasts (the machine was
-// restarted, the link broke for a while) it is started again. The returned
-// function ends it for good.
+// from images. The returned function ends it for good.
 func pasteChannel(argv []string, images paste.Clipboard) (func(), error) {
+	return keepChannel(argv, func(c *channel) {
+		_ = paste.Serve(c.questions, c.stdin, images, secretIdle/3)
+	})
+}
+
+// keepChannel starts the machine's end of a channel and serves it. If that end
+// goes while the session lasts (the machine was restarted, the link broke for
+// a while) it is started again. The returned function ends it for good.
+func keepChannel(argv []string, serve func(*channel)) (func(), error) {
 	current, err := startChannel(argv)
 	if err != nil {
 		return nil, err
@@ -93,7 +100,7 @@ func pasteChannel(argv []string, images paste.Clipboard) (func(), error) {
 			go func(c *channel) {
 				defer close(served)
 
-				_ = paste.Serve(c.questions, c.stdin, images, secretIdle/3)
+				serve(c)
 			}(current)
 
 			select {

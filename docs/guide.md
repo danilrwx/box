@@ -11,6 +11,7 @@ are.
 - [Sessions](#sessions)
 - [The clipboard](#the-clipboard)
 - [Screenshots](#screenshots)
+- [Notifications](#notifications)
 - [Files kept in step](#files-kept-in-step)
 - [Secrets for the length of a session](#secrets-for-the-length-of-a-session)
 - [Environment variables](#environment-variables)
@@ -285,6 +286,41 @@ too old), and `~/.local/bin` on the PATH, where Debian and Ubuntu put it once
 the directory exists. A pane opened before that
 directory existed has to be opened again.
 
+## Notifications
+
+A build that finished, a message that arrived: a program says so with
+`notify-send`, and on a machine reached over ssh nobody is there to see it. box
+puts a script under that name into `~/.local/bin` on the machine, and while a
+session is open it shows the notification on your computer instead, with
+`osascript` on macOS and your own `notify-send` on Linux.
+
+```sh
+make test; notify-send "tests" "done"
+```
+
+It does not come through the terminal, so a service with no terminal can say
+something too, and neither the terminal nor the multiplexer has to understand
+anything.
+
+- **Always under the target's name.** A notification from `vm` reads
+  `vm · make`, so nothing a machine says can pass for your computer's own. It
+  is text and nothing else: no buttons, no icons, nothing happens on a click.
+- **A flood is told as one.** Five are shown at once and one every two seconds
+  after that; the rest are counted, "12 notifications more".
+- **Nothing is lost while you are away.** Without a session the script hands
+  over to the machine's real `notify-send`, if there is one that works.
+  Otherwise the notification is kept in the machine's memory, the last hundred,
+  and the next session begins with one line: how many there were, and the last
+  three.
+- **A computer someone sits at keeps its own.** A program that has a display
+  there (`DISPLAY` or `WAYLAND_DISPLAY`) always gets the real `notify-send`.
+- **Nothing is replaced.** A `notify-send` of your own in `~/.local/bin` stays.
+- `notifications: false` in a target keeps box from putting anything there.
+
+The summary, the body, `--app-name` and `--urgency` travel; the other options
+of `notify-send` are accepted and ignored. The machine needs `bash` 4 or newer
+and `~/.local/bin` on the PATH, as for [screenshots](#screenshots).
+
 ## Files kept in step
 
 Some things are produced on your computer and used on the machine: an SSH
@@ -430,6 +466,7 @@ signatures while you are connected; an agent that confirms every use
 | `session`, `dir` | the session's name (`work`) and where it starts |
 | `agent` | `true` forwards the SSH agent, `false` forbids it |
 | `images` | `false` to keep box's `xclip`, `wl-paste` and `wl-copy` off the machine |
+| `notifications` | `false` to keep box's `notify-send` off the machine |
 | `sync` | files kept the same on the machine |
 | `secrets` | files on the machine for the length of a session |
 | `on_silence` | `keep` to leave secrets and variables on the machine while the connection is silent; `clear` (the default) removes and restores them |

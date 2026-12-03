@@ -33,6 +33,7 @@ import (
 	"github.com/danilrwx/box/internal/cli"
 	"github.com/danilrwx/box/internal/config"
 	"github.com/danilrwx/box/internal/env"
+	"github.com/danilrwx/box/internal/notify"
 	"github.com/danilrwx/box/internal/paste"
 	"github.com/danilrwx/box/internal/ssh"
 )
@@ -105,6 +106,13 @@ func newWorld(t *testing.T, configuration string) *world {
 			w.events = append(w.events, "images on "+argv[len(argv)-2])
 
 			return func() { w.events = append(w.events, "images off") }, nil
+		},
+		Notify: func(argv []string, show func(notify.Notice)) (func(), error) {
+			w.events = append(w.events, "notifications on "+argv[len(argv)-2])
+
+			show(notify.Notice{Urgency: "normal", App: "make", Title: "done"})
+
+			return func() { w.events = append(w.events, "notifications off") }, nil
 		},
 		Mkdir: func(path string) error {
 			w.made = append(w.made, path)
@@ -879,6 +887,45 @@ targets:
 type noImage struct{}
 
 func (noImage) Image() []byte { return nil }
+
+// What programs on the machine have to say is shown here under the target's
+// name for as long as the session lasts; a target may decline it, and a
+// computer with nothing to show it with does not ask.
+func TestNotificationsForTheSession(t *testing.T) {
+	config := "targets: {server: , quiet: {notifications: false}}"
+
+	w := newWorld(t, config)
+
+	var shown []string
+
+	w.app.Show = func(target string, notice notify.Notice) {
+		shown = append(shown, target+": "+notice.App+": "+notice.Title)
+	}
+
+	if code := w.app.Run([]string{"server"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	want := []string{"notifications on server", `session with password ""`, "notifications off"}
+	if !reflect.DeepEqual(w.events, want) || !reflect.DeepEqual(shown, []string{"server: make: done"}) {
+		t.Errorf("events %q, shown %q", w.events, shown)
+	}
+
+	// Declined by the target.
+	w = newWorld(t, config)
+	w.app.Show = func(string, notify.Notice) {}
+
+	if code := w.app.Run([]string{"quiet"}); code != 0 || len(w.events) != 1 {
+		t.Errorf("exit %d, events %q", code, w.events)
+	}
+
+	// Nothing to show it with on this computer: nothing is put on the machine.
+	w = newWorld(t, config)
+
+	if code := w.app.Run([]string{"server"}); code != 0 || len(w.events) != 1 {
+		t.Errorf("exit %d, events %q", code, w.events)
+	}
+}
 
 // The image channel is opened for the session and closed after it, on a
 // computer that has a clipboard to read; a target may decline it.

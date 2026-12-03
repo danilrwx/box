@@ -60,6 +60,8 @@ type Machine struct {
 
 	// Images says programs on the machine may ask for the clipboard's image.
 	Images bool
+	// Notifications says programs on the machine may show notifications here.
+	Notifications bool
 
 	// Sudo is set when reaching this machine runs a command under sudo on
 	// another one: that machine, and how to learn the password there.
@@ -558,6 +560,7 @@ func (t Target) finish(m Machine) (Machine, error) {
 
 	m.Dir = t.Dir
 	m.Images = t.Images == nil || *t.Images
+	m.Notifications = t.Notifications == nil || *t.Notifications
 
 	switch {
 	case t.Attach != "" && t.Multiplexer != "":

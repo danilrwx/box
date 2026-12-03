@@ -1,0 +1,375 @@
+// Copyright 2026 Daniil Antoshin
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package notify_test
+
+import (
+	"bufio"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/danilrwx/box/internal/notify"
+)
+
+// shown is this computer's screen.
+type shown struct {
+	mu      sync.Mutex
+	notices []notify.Notice
+}
+
+func (s *shown) show(notice notify.Notice) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.notices = append(s.notices, notice)
+}
+
+func (s *shown) all() []notify.Notice {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return append([]notify.Notice(nil), s.notices...)
+}
+
+// wait is what was shown once there are count of them.
+func (s *shown) wait(t *testing.T, count int) []notify.Notice {
+	t.Helper()
+
+	for range 200 {
+		if all := s.all(); len(all) >= count {
+			return all
+		}
+
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	t.Fatalf("%d shown, %d expected: %+v", len(s.all()), count, s.all())
+
+	return nil
+}
+
+// machine is the far end, run right here: a home and a runtime directory of
+// its own. It lasts longer than a session, as a real one does.
+type machine struct {
+	t         *testing.T
+	home, run string
+}
+
+func newMachine(t *testing.T) *machine {
+	t.Helper()
+
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+
+	return &machine{t: t, home: t.TempDir(), run: t.TempDir()}
+}
+
+func (m *machine) env(more ...string) []string {
+	path := filepath.Join(m.home, ".local/bin") + ":" + filepath.Join(m.home, "real") + ":" + os.Getenv("PATH")
+
+	return append([]string{"HOME=" + m.home, "XDG_RUNTIME_DIR=" + m.run, "PATH=" + path}, more...)
+}
+
+// session opens box's end and the machine's; the returned function closes them.
+func (m *machine) session(idle time.Duration) (*shown, func()) {
+	m.t.Helper()
+
+	cmd := exec.Command("bash", "-c", notify.Server(idle))
+	cmd.Env = m.env()
+	cmd.Stderr = os.Stderr
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		m.t.Fatal(err)
+	}
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		m.t.Fatal(err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		m.t.Fatal(err)
+	}
+
+	lines := bufio.NewReader(stdout)
+	if line, err := lines.ReadString('\n'); err != nil || line != "ready\n" {
+		m.t.Fatalf("the machine said %q, %v", line, err)
+	}
+
+	screen, gone := &shown{}, make(chan struct{})
+
+	go func() {
+		_ = notify.Serve(lines, stdin, screen.show, 100*time.Millisecond)
+		_ = cmd.Wait()
+
+		close(gone)
+	}()
+
+	var once sync.Once
+
+	end := func() {
+		once.Do(func() {
+			_ = stdin.Close()
+
+			<-gone
+		})
+	}
+
+	m.t.Cleanup(end)
+
+	// The shims may write once the name is there.
+	for range 200 {
+		if _, err := os.Stat(filepath.Join(m.run, "box/notify/req")); err == nil {
+			break
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	return screen, end
+}
+
+// send is a program on the machine calling notify-send.
+func (m *machine) send(env []string, args ...string) {
+	m.t.Helper()
+
+	cmd := exec.Command(filepath.Join(m.home, ".local/bin/notify-send"), args...)
+	cmd.Env = m.env(env...)
+
+	if out, err := cmd.CombinedOutput(); err != nil {
+		m.t.Fatalf("notify-send %q: %v: %s", args, err, out)
+	}
+}
+
+// real puts a notify-send of the machine's own behind ours; it writes what it
+// was called with into a file and exits with code.
+func (m *machine) real(code string) string {
+	m.t.Helper()
+
+	log := filepath.Join(m.home, "real.log")
+	dir := filepath.Join(m.home, "real")
+
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		m.t.Fatal(err)
+	}
+
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\nexit " + code + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "notify-send"), []byte(script), 0o755); err != nil {
+		m.t.Fatal(err)
+	}
+
+	return log
+}
+
+func TestANotificationIsShownOnThisComputer(t *testing.T) {
+	m := newMachine(t)
+	screen, _ := m.session(time.Minute)
+
+	m.send(nil, "--app-name=Loop TUI", "-u", "critical", "-t", "5000", "-i", "mail", "--", "Anna in #dev", "the build\tis <b>red</b>\nagain")
+	m.send(nil, "-a", "make", "done")
+
+	want := []notify.Notice{
+		{Urgency: "critical", App: "Loop TUI", Title: "Anna in #dev", Body: "the build is <b>red</b> again"},
+		{Urgency: "normal", App: "make", Title: "done"},
+	}
+	if got := screen.wait(t, 2); !reflect.DeepEqual(got, want) {
+		t.Errorf("shown %+v\n want %+v", got, want)
+	}
+}
+
+func TestWhatWasSaidWhileAwayIsToldAsOne(t *testing.T) {
+	m := newMachine(t)
+
+	// A first session puts the shim there and goes.
+	_, end := m.session(time.Minute)
+	end()
+
+	for _, title := range []string{"one", "two", "three", "four"} {
+		m.send(nil, "-a", "build", title, "a body that is not repeated")
+	}
+
+	screen, end := m.session(time.Minute)
+
+	want := []notify.Notice{{Urgency: "normal", Title: "4 notifications while you were away", Body: "build: two · build: three · build: four"}}
+	if got := screen.wait(t, 1); !reflect.DeepEqual(got, want) {
+		t.Errorf("shown %+v\n want %+v", got, want)
+	}
+
+	end()
+
+	// Told once.
+	screen, _ = m.session(time.Minute)
+
+	m.send(nil, "now")
+
+	if got := screen.wait(t, 1); got[0].Title != "now" {
+		t.Errorf("told again: %+v", got)
+	}
+}
+
+func TestAMachineThatCanSayItItselfDoes(t *testing.T) {
+	m := newMachine(t)
+	log := m.real("0")
+
+	_, end := m.session(time.Minute)
+	end()
+
+	// Nobody is there: the machine's own notify-send has it, and nothing is kept.
+	m.send(nil, "-a", "make", "done")
+
+	// Someone sits at the machine: theirs, session or not.
+	screen, _ := m.session(time.Minute)
+
+	m.send([]string{"WAYLAND_DISPLAY=wayland-0"}, "for the one at the desk")
+	m.send(nil, "for the one who came from afar")
+
+	if got := screen.wait(t, 1); len(got) != 1 || got[0].Title != "for the one who came from afar" {
+		t.Errorf("shown %+v", got)
+	}
+
+	said, _ := os.ReadFile(log)
+	if string(said) != "-a make done\nfor the one at the desk\n" {
+		t.Errorf("the machine's own notify-send got %q", said)
+	}
+}
+
+func TestAnotherNotifySendOfTheUsersOwnIsLeftAlone(t *testing.T) {
+	m := newMachine(t)
+
+	own := filepath.Join(m.home, ".local/bin/notify-send")
+	if err := os.MkdirAll(filepath.Dir(own), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(own, []byte("#!/bin/sh\n# mine\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m.session(time.Minute)
+
+	if text, _ := os.ReadFile(own); string(text) != "#!/bin/sh\n# mine\n" {
+		t.Errorf("replaced: %q", text)
+	}
+}
+
+func TestTheChannelEndsWhenBoxIsSilent(t *testing.T) {
+	m := newMachine(t)
+
+	cmd := exec.Command("bash", "-c", notify.Server(2*time.Second))
+	cmd.Env = m.env()
+
+	// A pipe nobody writes to: box is there and silent.
+	silent, hold, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = hold.Close() }()
+	defer func() { _ = silent.Close() }()
+
+	cmd.Stdin = silent
+
+	began := time.Now()
+
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	if took := time.Since(began); took > 15*time.Second {
+		t.Errorf("gone only after %v", took)
+	}
+
+	if _, err := os.Lstat(filepath.Join(m.run, "box/notify")); err == nil {
+		t.Error("the name is still there")
+	}
+}
+
+func TestTooManyAtOnceAreToldAsOne(t *testing.T) {
+	var lines strings.Builder
+
+	for range 40 {
+		lines.WriteString("say normal\tloop\thello\t\n")
+	}
+
+	lines.WriteString("nonsense\nsay too\tfew\n")
+
+	screen := &shown{}
+	if err := notify.Serve(strings.NewReader(lines.String()), io.Discard, screen.show, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := screen.all(); len(got) != 5 {
+		t.Fatalf("%d shown at once", len(got))
+	}
+
+	// After a pause the next one is shown, with a word about those that were not.
+	in, out := io.Pipe()
+	screen = &shown{}
+	done := make(chan struct{})
+
+	go func() {
+		_ = notify.Serve(in, io.Discard, screen.show, time.Hour)
+
+		close(done)
+	}()
+
+	for range 8 {
+		_, _ = io.WriteString(out, "say normal\tloop\thello\t\n")
+	}
+
+	time.Sleep(2200 * time.Millisecond)
+
+	_, _ = io.WriteString(out, "say normal\tloop\tlater\t\n")
+	_ = out.Close()
+
+	<-done
+
+	got := screen.all()
+	if len(got) != 7 || got[5].Title != "3 notifications more" || got[6].Title != "later" {
+		t.Errorf("shown %+v", got)
+	}
+}
+
+func TestWhatTheMachineSaysIsMadeText(t *testing.T) {
+	long := strings.Repeat("я", 500)
+	line := "say loud\t\x1b[31mred\x07\tti\x00tle " + long + "\tbody next\n"
+
+	screen := &shown{}
+	if err := notify.Serve(strings.NewReader(line), io.Discard, screen.show, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+
+	got := screen.all()
+	if len(got) != 1 {
+		t.Fatalf("shown %+v", got)
+	}
+
+	notice := got[0]
+	if notice.Urgency != "normal" || notice.App != "[31mred" || notice.Body != "body next" {
+		t.Errorf("shown %+v", notice)
+	}
+
+	if title := []rune(notice.Title); len(title) != 120 || !strings.HasPrefix(notice.Title, "ti tle я") || title[119] != '…' {
+		t.Errorf("title %q", notice.Title)
+	}
+}

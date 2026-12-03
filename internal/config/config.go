@@ -113,6 +113,9 @@ type Target struct {
 	// clipboard, a screenshot into a coding agent. It is on unless set to false:
 	// box then puts no xclip, wl-paste and wl-copy of its own on the machine.
 	Images *bool `yaml:"images"`
+	// Notifications lets programs on the machine show notifications on this
+	// computer. Unset means yes.
+	Notifications *bool `yaml:"notifications"`
 
 	// SSH are extra arguments for ssh, before the host.
 	SSH []string `yaml:"ssh"`

@@ -192,6 +192,12 @@ func Paste(m config.Machine, home, script string) []string {
 	return command(m, home, false, "exec bash -c "+shell.Quote(script))
 }
 
+// Notify is the command line for the machine's end of the notification
+// channel: it runs script, which is notify.Server.
+func Notify(m config.Machine, home, script string) []string {
+	return command(m, home, false, "exec bash -c "+shell.Quote(script))
+}
+
 func expandHome(arg, home string) string {
 	if rest, ok := strings.CutPrefix(arg, "~/"); ok {
 		return filepath.Join(home, rest)
