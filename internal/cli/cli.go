@@ -70,12 +70,14 @@ type App struct {
 	Paste func(argv []string, images paste.Clipboard) (release func(), err error)
 	// Images reads the image on this computer's clipboard; nil when it cannot.
 	Images paste.Clipboard
-	// Notify runs the machine's end of the notification channel with the
-	// command argv and hands what it says to show until release is called.
-	Notify func(argv []string, show func(notify.Notice)) (release func(), err error)
+	// Notify runs the machine's end of the channel home with the command argv
+	// and does what it asks of home until release is called.
+	Notify func(argv []string, home notify.Home) (release func(), err error)
 	// Show puts a notification of the target on this computer's screen; nil
 	// when it cannot.
 	Show func(target string, notice notify.Notice)
+	// Open opens a web address in this computer's browser; nil when it cannot.
+	Open func(address string)
 	// Probe runs the command argv for its exit code.
 	Probe func(argv []string) error
 	// Password asks for a line in the terminal without showing it.
@@ -105,6 +107,7 @@ func Main() int {
 		Paste:    pasteChannel,
 		Notify:   notifyChannel,
 		Show:     shower(runtime.GOOS, exec.LookPath),
+		Open:     browser(runtime.GOOS, exec.LookPath),
 		Mkdir:    func(path string) error { return os.MkdirAll(path, 0o700) },
 		Probe:    probe,
 		Password: password,
@@ -488,16 +491,25 @@ func (a *App) session(args []string) error {
 		}
 	}
 
-	// What programs on the machine have to say, on this screen and under the
-	// target's name.
-	if machine.Notifications && a.Show != nil {
-		argv := ssh.Notify(machine, a.Getenv("HOME"), notify.Server(secretIdle))
+	// What programs on the machine have for the one sitting here: something to
+	// say, on this screen and under the target's name, and for a target that
+	// was allowed it, a page to open.
+	var home notify.Home
 
-		show := func(notice notify.Notice) { a.Show(machine.Name, notice) }
-		if release, err := a.Notify(argv, show); err == nil {
+	if machine.Notifications && a.Show != nil {
+		home.Show = func(notice notify.Notice) { a.Show(machine.Name, notice) }
+	}
+
+	if machine.Links {
+		home.Open = a.Open
+	}
+
+	if home.Show != nil || home.Open != nil {
+		argv := ssh.Notify(machine, a.Getenv("HOME"), notify.Server(secretIdle, home.Show != nil, home.Open != nil))
+		if release, err := a.Notify(argv, home); err == nil {
 			defer release()
 		} else {
-			fmt.Fprintf(a.Stderr, "box: notifications: %v\n", err)
+			fmt.Fprintf(a.Stderr, "box: notifications and links: %v\n", err)
 		}
 	}
 

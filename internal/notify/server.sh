@@ -1,6 +1,7 @@
-# The machine's end of the notification channel, run by box over ssh for as
-# long as a session is open. The notify-send that box puts here writes one line
-# per notification into a pipe, and we carry it to box. Standard output takes
+# The machine's end of the channel home, run by box over ssh for as long as a
+# session is open. The notify-send and the xdg-open that box puts here write a
+# line into a pipe, a notification or an address to open, and we carry it to
+# box. Standard output takes
 # the lines to box; standard input brings an empty line now and then to say box
 # is alive.
 set -eu
@@ -28,14 +29,19 @@ trap cleanup EXIT
 mkfifo "$dir/req"
 echo $$ > "$dir/pid"
 
-# The shim, in the one directory a login shell has on its PATH ahead of the
-# system's. A file of the user's own with that name is left alone.
-cat > "$dir/shim" <<'BOX_SHIM'
-@SHIM@
+# The shims, in the one directory a login shell has on its PATH ahead of the
+# system's: those this session is to have. A file of the user's own with such a
+# name is left alone.
+cat > "$dir/notify-send" <<'BOX_SHIM'
+@NOTIFY@
 BOX_SHIM
-if [ ! -e "$bin/notify-send" ] || grep -q '^# Put here by box\.' "$bin/notify-send" 2>/dev/null; then
-  cp "$dir/shim" "$bin/.notify-send.new" && chmod 755 "$bin/.notify-send.new" && mv "$bin/.notify-send.new" "$bin/notify-send"
-fi
+cat > "$dir/xdg-open" <<'BOX_SHIM'
+@OPEN@
+BOX_SHIM
+for name in @NAMES@; do
+  if [ -e "$bin/$name" ] && ! grep -q '^# Put here by box\.' "$bin/$name" 2>/dev/null; then continue; fi
+  cp "$dir/$name" "$bin/.$name.new" && chmod 755 "$bin/.$name.new" && mv "$bin/.$name.new" "$bin/$name"
+done
 
 # Read-write: the pipe then has a reader whether or not a shim is writing.
 exec 3<>"$dir/req"
@@ -62,7 +68,7 @@ idle=@IDLE@
 quiet=0
 while :; do
   if IFS= read -r -t 2 said <&3; then
-    printf 'say %s\n' "$said"
+    printf '%s\n' "$said"
     continue
   fi
 

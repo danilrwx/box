@@ -52,3 +52,20 @@ func TestANotificationIsShownAsTheTargets(t *testing.T) {
 		t.Error("a computer that can show was given nothing to show with")
 	}
 }
+
+func TestAPageIsOpenedWithThisComputersOwnOpener(t *testing.T) {
+	found := func(string) (string, error) { return "/usr/bin/it", nil }
+	missing := func(string) (string, error) { return "", errors.New("not found") }
+
+	if got := opening("darwin", found, "https://example.org/?a=1&b=2"); !reflect.DeepEqual(got, []string{"open", "https://example.org/?a=1&b=2"}) {
+		t.Errorf("macOS: %q", got)
+	}
+
+	if got := opening("linux", found, "https://example.org/"); !reflect.DeepEqual(got, []string{"xdg-open", "https://example.org/"}) {
+		t.Errorf("Linux: %q", got)
+	}
+
+	if browser("linux", missing) != nil || browser("linux", found) == nil {
+		t.Error("whether there is something to open with was not told apart")
+	}
+}

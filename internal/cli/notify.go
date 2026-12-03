@@ -23,12 +23,43 @@ import (
 	"github.com/danilrwx/box/internal/notify"
 )
 
-// notifyChannel starts the machine's end of the notification channel and
-// shows what it says. The returned function ends it for good.
-func notifyChannel(argv []string, show func(notify.Notice)) (func(), error) {
+// notifyChannel starts the machine's end of the channel home and does what it
+// asks. The returned function ends it for good.
+func notifyChannel(argv []string, home notify.Home) (func(), error) {
 	return keepChannel(argv, func(c *channel) {
-		_ = notify.Serve(c.questions, c.stdin, show, secretIdle/3)
+		_ = notify.Serve(c.questions, c.stdin, home, secretIdle/3)
 	})
+}
+
+// opening is the command line of this computer that opens a web address in
+// the browser; nil where there is nothing to open it with.
+func opening(goos string, lookPath func(string) (string, error), address string) []string {
+	name := "xdg-open"
+	if goos == "darwin" {
+		name = "open"
+	}
+
+	if _, err := lookPath(name); err != nil {
+		return nil
+	}
+
+	return []string{name, address}
+}
+
+// browser opens web addresses on this computer, or is nil where it cannot.
+func browser(goos string, lookPath func(string) (string, error)) func(string) {
+	if opening(goos, lookPath, "") == nil {
+		return nil
+	}
+
+	return func(address string) {
+		argv := opening(goos, lookPath, address)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		_ = exec.CommandContext(ctx, argv[0], argv[1:]...).Run()
+	}
 }
 
 // macOS shows what a script asks it to. The text comes as arguments and never

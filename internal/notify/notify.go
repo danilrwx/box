@@ -12,13 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package notify brings the notifications of programs on the machine to this
-// computer: a build that is done, a message that arrived.
+// Package notify brings what programs on the machine have for the one sitting
+// at this computer: a notification, a build that is done or a message that
+// arrived, and a web address to open in the browser.
 //
-// Such a program runs notify-send, and a machine reached over ssh has nobody to
-// show it to. box puts a script under that name on the machine (Server), and it
-// hands each notification to box over a connection of its own. What was said
-// while no session was open is kept there and told as one when the next opens.
+// Such a program runs notify-send or xdg-open, and a machine reached over ssh
+// has nobody to show anything to. box puts scripts under those names on the
+// machine (Server), and they hand each request to box over a connection of
+// its own. What was said while no session was open is kept there and told as
+// one when the next opens; an address is opened only while one is.
 package notify
 
 import (
@@ -26,6 +28,7 @@ import (
 	_ "embed"
 	"fmt"
 	"io"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -35,15 +38,41 @@ import (
 //go:embed shim.sh
 var shim string
 
+//go:embed open.sh
+var opener string
+
 //go:embed server.sh
 var server string
 
-// Server is the bash script that is the machine's end of the channel. It gives
-// up when box has been silent for idle.
-func Server(idle time.Duration) string {
-	script := strings.Replace(server, "@SHIM@", strings.TrimRight(shim, "\n"), 1)
+// Server is the bash script that is the machine's end of the channel. It puts
+// notify-send there for notifications and xdg-open for links, whichever the
+// session is to have, and gives up when box has been silent for idle.
+func Server(idle time.Duration, notifications, links bool) string {
+	var names []string
 
-	return strings.Replace(script, "@IDLE@", strconv.Itoa(int(idle.Seconds())), 1)
+	if notifications {
+		names = append(names, "notify-send")
+	}
+
+	if links {
+		names = append(names, "xdg-open")
+	}
+
+	return strings.NewReplacer(
+		"@NOTIFY@", strings.TrimRight(shim, "\n"),
+		"@OPEN@", strings.TrimRight(opener, "\n"),
+		"@NAMES@", strings.Join(names, " "),
+		"@IDLE@", strconv.Itoa(int(idle.Seconds())),
+	).Replace(server)
+}
+
+// Home is this computer as the machine may use it. A nil function is something
+// the session does not allow, or this computer cannot do.
+type Home struct {
+	// Show puts a notification on the screen.
+	Show func(Notice)
+	// Open opens a web address in the browser.
+	Open func(address string)
 }
 
 // Notice is one notification as this computer shows it.
@@ -60,16 +89,20 @@ type Notice struct {
 // to a length, and no more than burst notices are shown at once, one more
 // every refill after that. The rest are counted and told as one.
 const (
-	burst    = 5
-	refill   = 2 * time.Second
-	maxTitle = 120
-	maxBody  = 400
+	burst  = 5
+	refill = 2 * time.Second
+	// A browser tab is more than a line in a corner: three, and one more
+	// every five seconds.
+	linkBurst  = 3
+	linkRefill = 5 * time.Second
+	maxTitle   = 120
+	maxBody    = 400
 )
 
-// Serve shows what the machine says until its end closes. in carries the
+// Serve does what the machine asks of home until its end closes. in carries the
 // machine's lines; out takes an empty line every beat, so that the machine
 // knows box is there.
-func Serve(in io.Reader, out io.Writer, show func(Notice), beat time.Duration) error {
+func Serve(in io.Reader, out io.Writer, home Home, beat time.Duration) error {
 	done := make(chan struct{})
 	defer close(done)
 
@@ -89,39 +122,69 @@ func Serve(in io.Reader, out io.Writer, show func(Notice), beat time.Duration) e
 		}
 	}()
 
-	limit := limiter{tokens: burst, last: time.Now()}
+	notices := limiter{size: burst, every: refill, tokens: burst, last: time.Now()}
+	links := limiter{size: linkBurst, every: linkRefill, tokens: linkBurst, last: time.Now()}
 
 	lines := bufio.NewScanner(in)
 	for lines.Scan() {
-		notice, ok := parse(lines.Text())
-		if !ok {
+		line := lines.Text()
+
+		if address, ok := strings.CutPrefix(line, "open "); ok {
+			if home.Open == nil || !webAddress(address) {
+				continue
+			}
+
+			if _, allowed := links.take(time.Now()); allowed {
+				home.Open(address)
+			}
+
 			continue
 		}
 
-		if missed, allowed := limit.take(time.Now()); allowed {
+		notice, ok := parse(line)
+		if !ok || home.Show == nil {
+			continue
+		}
+
+		if missed, allowed := notices.take(time.Now()); allowed {
 			if missed > 0 {
-				show(Notice{Urgency: "normal", Title: plural(missed) + " more", Body: "They came faster than they can be shown."})
+				home.Show(Notice{Urgency: "normal", Title: plural(missed) + " more", Body: "They came faster than they can be shown."})
 			}
 
-			show(notice)
+			home.Show(notice)
 		}
 	}
 
 	return lines.Err()
 }
 
-// limiter lets burst notices through at once and one more every refill.
+// webAddress says whether the machine may have this opened: an http or https
+// address and nothing else. A file, or an address that starts a program of
+// this computer, is not the machine's to open.
+func webAddress(address string) bool {
+	if len(address) > 2000 || strings.IndexFunc(address, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) >= 0 {
+		return false
+	}
+
+	parsed, err := url.Parse(address)
+
+	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Hostname() != "" && parsed.User == nil
+}
+
+// limiter lets size things through at once and one more every interval.
 type limiter struct {
+	size           int
+	every          time.Duration
 	tokens, missed int
 	last           time.Time
 }
 
-// take says whether a notice may be shown now, and how many were held back
-// since the last one that was.
+// take says whether one may go through now, and how many were held back since
+// the last one that did.
 func (l *limiter) take(now time.Time) (missed int, allowed bool) {
-	if earned := int(now.Sub(l.last) / refill); earned > 0 {
-		l.tokens = min(burst, l.tokens+earned)
-		l.last = l.last.Add(time.Duration(earned) * refill)
+	if earned := int(now.Sub(l.last) / l.every); earned > 0 {
+		l.tokens = min(l.size, l.tokens+earned)
+		l.last = l.last.Add(time.Duration(earned) * l.every)
 	}
 
 	if l.tokens == 0 {

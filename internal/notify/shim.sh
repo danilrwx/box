@@ -62,7 +62,7 @@ flat() { printf '%s' "$1" | tr '\t\n\r' '   ' | cut -c "1-$2"; }
 line=$(printf '%s\t%s\t%s\t%s' "$urgency" "$(flat "$app" 60)" "$(flat "$title" 200)" "$(flat "$body" 600)")
 
 if alive; then
-  printf '%s\n' "$line" > "$run/notify/req"
+  printf 'say %s\n' "$line" > "$run/notify/req"
   exit 0
 fi
 

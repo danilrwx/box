@@ -62,6 +62,9 @@ type Machine struct {
 	Images bool
 	// Notifications says programs on the machine may show notifications here.
 	Notifications bool
+	// Links says programs on the machine may open web addresses in this
+	// computer's browser.
+	Links bool
 
 	// Sudo is set when reaching this machine runs a command under sudo on
 	// another one: that machine, and how to learn the password there.
@@ -561,6 +564,7 @@ func (t Target) finish(m Machine) (Machine, error) {
 	m.Dir = t.Dir
 	m.Images = t.Images == nil || *t.Images
 	m.Notifications = t.Notifications == nil || *t.Notifications
+	m.Links = t.Links
 
 	switch {
 	case t.Attach != "" && t.Multiplexer != "":

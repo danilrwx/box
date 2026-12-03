@@ -12,6 +12,7 @@ are.
 - [The clipboard](#the-clipboard)
 - [Screenshots](#screenshots)
 - [Notifications](#notifications)
+- [Links](#links)
 - [Files kept in step](#files-kept-in-step)
 - [Secrets for the length of a session](#secrets-for-the-length-of-a-session)
 - [Environment variables](#environment-variables)
@@ -321,6 +322,36 @@ The summary, the body, `--app-name` and `--urgency` travel; the other options
 of `notify-send` are accepted and ignored. The machine needs `bash` 4 or newer
 and `~/.local/bin` on the PATH, as for [screenshots](#screenshots).
 
+## Links
+
+A program on the machine that wants a page opened runs `xdg-open`: a link in a
+chat, the page a command-line tool asks you to sign in on. There is no browser
+there. For a target that says so, box puts a script under that name on the
+machine, and the page opens in your computer's browser:
+
+```yaml
+targets:
+  vm:
+    links: true
+```
+
+It is off unless asked for, because it is a real permission: whatever runs on
+that machine can then open a page in the browser where you are signed in to
+everything. Give it to machines you trust.
+
+- **Only web addresses.** `http` and `https`, nothing else: not a file, not an
+  address that starts a program of your computer. box checks that itself and
+  does not take the machine's word.
+- **Only during a session.** Without one the script hands over to the
+  machine's real `xdg-open`, if there is one; nothing is kept for later.
+- **Not a flood.** Three at once, and one more every five seconds.
+- **A computer someone sits at keeps its own.** A program that has a display
+  there gets the real `xdg-open`, and so does anything that is not a web
+  address.
+
+It travels the same way as [notifications](#notifications), and needs the same
+of the machine.
+
 ## Files kept in step
 
 Some things are produced on your computer and used on the machine: an SSH
@@ -467,6 +498,7 @@ signatures while you are connected; an agent that confirms every use
 | `agent` | `true` forwards the SSH agent, `false` forbids it |
 | `images` | `false` to keep box's `xclip`, `wl-paste` and `wl-copy` off the machine |
 | `notifications` | `false` to keep box's `notify-send` off the machine |
+| `links` | `true` to let programs on the machine open web addresses in your browser |
 | `sync` | files kept the same on the machine |
 | `secrets` | files on the machine for the length of a session |
 | `on_silence` | `keep` to leave secrets and variables on the machine while the connection is silent; `clear` (the default) removes and restores them |

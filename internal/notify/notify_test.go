@@ -16,6 +16,7 @@ package notify_test
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -40,6 +41,11 @@ func (s *shown) show(notice notify.Notice) {
 	defer s.mu.Unlock()
 
 	s.notices = append(s.notices, notice)
+}
+
+// open is this computer's browser: an address shows as a notice of its own.
+func (s *shown) open(address string) {
+	s.show(notify.Notice{App: "browser", Title: address})
 }
 
 func (s *shown) all() []notify.Notice {
@@ -93,7 +99,7 @@ func (m *machine) env(more ...string) []string {
 func (m *machine) session(idle time.Duration) (*shown, func()) {
 	m.t.Helper()
 
-	cmd := exec.Command("bash", "-c", notify.Server(idle))
+	cmd := exec.Command("bash", "-c", notify.Server(idle, true, true))
 	cmd.Env = m.env()
 	cmd.Stderr = os.Stderr
 
@@ -119,7 +125,7 @@ func (m *machine) session(idle time.Duration) (*shown, func()) {
 	screen, gone := &shown{}, make(chan struct{})
 
 	go func() {
-		_ = notify.Serve(lines, stdin, screen.show, 100*time.Millisecond)
+		_ = notify.Serve(lines, stdin, notify.Home{Show: screen.show, Open: screen.open}, 100*time.Millisecond)
 		_ = cmd.Wait()
 
 		close(gone)
@@ -275,7 +281,7 @@ func TestAnotherNotifySendOfTheUsersOwnIsLeftAlone(t *testing.T) {
 func TestTheChannelEndsWhenBoxIsSilent(t *testing.T) {
 	m := newMachine(t)
 
-	cmd := exec.Command("bash", "-c", notify.Server(2*time.Second))
+	cmd := exec.Command("bash", "-c", notify.Server(2*time.Second, true, false))
 	cmd.Env = m.env()
 
 	// A pipe nobody writes to: box is there and silent.
@@ -314,7 +320,7 @@ func TestTooManyAtOnceAreToldAsOne(t *testing.T) {
 	lines.WriteString("nonsense\nsay too\tfew\n")
 
 	screen := &shown{}
-	if err := notify.Serve(strings.NewReader(lines.String()), io.Discard, screen.show, time.Hour); err != nil {
+	if err := notify.Serve(strings.NewReader(lines.String()), io.Discard, notify.Home{Show: screen.show}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -328,7 +334,7 @@ func TestTooManyAtOnceAreToldAsOne(t *testing.T) {
 	done := make(chan struct{})
 
 	go func() {
-		_ = notify.Serve(in, io.Discard, screen.show, time.Hour)
+		_ = notify.Serve(in, io.Discard, notify.Home{Show: screen.show}, time.Hour)
 
 		close(done)
 	}()
@@ -355,7 +361,7 @@ func TestWhatTheMachineSaysIsMadeText(t *testing.T) {
 	line := "say loud\t\x1b[31mred\x07\tti\x00tle " + long + "\tbody next\n"
 
 	screen := &shown{}
-	if err := notify.Serve(strings.NewReader(line), io.Discard, screen.show, time.Hour); err != nil {
+	if err := notify.Serve(strings.NewReader(line), io.Discard, notify.Home{Show: screen.show}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -371,5 +377,121 @@ func TestWhatTheMachineSaysIsMadeText(t *testing.T) {
 
 	if title := []rune(notice.Title); len(title) != 120 || !strings.HasPrefix(notice.Title, "ti tle я") || title[119] != '…' {
 		t.Errorf("title %q", notice.Title)
+	}
+}
+
+// call is a program on the machine calling one of our scripts; it returns the
+// exit code.
+func (m *machine) call(env []string, name string, args ...string) int {
+	m.t.Helper()
+
+	cmd := exec.Command(filepath.Join(m.home, ".local/bin", name), args...)
+	cmd.Env = m.env(env...)
+
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return exit.ExitCode()
+		}
+
+		m.t.Fatal(err)
+	}
+
+	return 0
+}
+
+func TestAWebAddressIsOpenedOnThisComputer(t *testing.T) {
+	m := newMachine(t)
+	screen, end := m.session(time.Minute)
+
+	if code := m.call(nil, "xdg-open", "https://example.org/a?b=1&c=2"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+
+	want := []notify.Notice{{App: "browser", Title: "https://example.org/a?b=1&c=2"}}
+	if got := screen.wait(t, 1); !reflect.DeepEqual(got, want) {
+		t.Errorf("opened %+v", got)
+	}
+
+	// Not a web address, a display on the machine, no session: the machine's
+	// own xdg-open has it, and there is none here.
+	for name, call := range map[string]func() int{
+		"a file":         func() int { return m.call(nil, "xdg-open", "/etc/passwd") },
+		"another scheme": func() int { return m.call(nil, "xdg-open", "file:///etc/passwd") },
+		"a display":      func() int { return m.call([]string{"DISPLAY=:0"}, "xdg-open", "https://example.org/") },
+	} {
+		if code := call(); code != 3 {
+			t.Errorf("%s: exit %d", name, code)
+		}
+	}
+
+	end()
+
+	if code := m.call(nil, "xdg-open", "https://example.org/"); code != 3 {
+		t.Errorf("without a session: exit %d", code)
+	}
+
+	if got := screen.all(); len(got) != 1 {
+		t.Errorf("opened %+v", got)
+	}
+}
+
+// Whatever the machine's end says, only a web address is opened, and not many
+// at once.
+func TestOnlyWebAddressesAndNotAFlood(t *testing.T) {
+	asked := []string{
+		"open file:///etc/passwd", "open javascript:alert(1)", "open x-apple.systempreferences:x", "open https://",
+		"open https://user:secret@example.org/", "open https://example.org/ --args", "open https://example.org/\x1b[0m",
+		"open https://example.org/1", "open http://example.org/2", "open https://example.org/3", "open https://example.org/4",
+	}
+
+	screen := &shown{}
+	if err := notify.Serve(strings.NewReader(strings.Join(asked, "\n")+"\n"), io.Discard, notify.Home{Open: screen.open}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+
+	var opened []string
+	for _, notice := range screen.all() {
+		opened = append(opened, notice.Title)
+	}
+
+	if want := []string{"https://example.org/1", "http://example.org/2", "https://example.org/3"}; !reflect.DeepEqual(opened, want) {
+		t.Errorf("opened %q", opened)
+	}
+}
+
+func TestOnlyTheScriptsOfTheSessionArePutThere(t *testing.T) {
+	m := newMachine(t)
+
+	cmd := exec.Command("bash", "-c", notify.Server(time.Minute, true, false))
+	cmd.Env = m.env()
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("the machine said %q, %v", line, err)
+	}
+
+	_ = stdin.Close()
+	_ = cmd.Wait()
+
+	if _, err := os.Stat(filepath.Join(m.home, ".local/bin/notify-send")); err != nil {
+		t.Error("no notify-send")
+	}
+
+	if _, err := os.Stat(filepath.Join(m.home, ".local/bin/xdg-open")); err == nil {
+		t.Error("xdg-open was put there for a session without links")
 	}
 }

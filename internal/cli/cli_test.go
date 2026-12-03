@@ -107,10 +107,16 @@ func newWorld(t *testing.T, configuration string) *world {
 
 			return func() { w.events = append(w.events, "images off") }, nil
 		},
-		Notify: func(argv []string, show func(notify.Notice)) (func(), error) {
+		Notify: func(argv []string, home notify.Home) (func(), error) {
 			w.events = append(w.events, "notifications on "+argv[len(argv)-2])
 
-			show(notify.Notice{Urgency: "normal", App: "make", Title: "done"})
+			if home.Show != nil {
+				home.Show(notify.Notice{Urgency: "normal", App: "make", Title: "done"})
+			}
+
+			if home.Open != nil {
+				home.Open("https://example.org/")
+			}
 
 			return func() { w.events = append(w.events, "notifications off") }, nil
 		},
@@ -923,6 +929,38 @@ func TestNotificationsForTheSession(t *testing.T) {
 	w = newWorld(t, config)
 
 	if code := w.app.Run([]string{"server"}); code != 0 || len(w.events) != 1 {
+		t.Errorf("exit %d, events %q", code, w.events)
+	}
+}
+
+// A page is opened here only for a target that was allowed it: a machine that
+// opens pages in this browser has to be one you trust.
+func TestLinksOnlyForATargetThatMay(t *testing.T) {
+	config := "targets: {server: , trusted: {links: true, notifications: false}}"
+
+	var opened []string
+
+	open := func(address string) { opened = append(opened, address) }
+
+	w := newWorld(t, config)
+	w.app.Show = func(string, notify.Notice) {}
+	w.app.Open = open
+
+	if code := w.app.Run([]string{"server"}); code != 0 || len(opened) != 0 {
+		t.Errorf("exit %d, opened %q: %s", code, opened, w.err.String())
+	}
+
+	w = newWorld(t, config)
+	w.app.Open = open
+
+	if code := w.app.Run([]string{"trusted"}); code != 0 || !reflect.DeepEqual(opened, []string{"https://example.org/"}) {
+		t.Errorf("exit %d, opened %q: %s", code, opened, w.err.String())
+	}
+
+	// No browser to open with on this computer, nothing else wanted: no channel.
+	w = newWorld(t, config)
+
+	if code := w.app.Run([]string{"trusted"}); code != 0 || len(w.events) != 1 {
 		t.Errorf("exit %d, events %q", code, w.events)
 	}
 }
