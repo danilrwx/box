@@ -207,12 +207,13 @@ is not needed.
 |---|---|
 | Clipboard from the machine | OSC 52 caught in the terminal stream; shims for `xclip`, `wl-copy`, `xsel`, `pbcopy` |
 | Images to the machine | scripts named `xclip` and `wl-paste` on the machine ask the client for the image |
-| Links | shims for `xdg-open`, `$BROWSER`, `sensible-browser`; a `localhost:PORT` link gets its port forwarded first |
+| Links | a script named `xdg-open` on the machine hands an `http(s)` address to the client, for a target with `open: true`. Still to come: `$BROWSER` and `sensible-browser`, and a `localhost:PORT` link that gets its port forwarded first |
+| Pictures and films from the machine | the same `xdg-open` sends the file to the client, which opens it with its own viewer and keeps it for a day. Only kinds that show: nothing that runs |
 | Ports | from the config, and new listening ports on the machine are noticed and offered: a web UI under development opens at the same `localhost:PORT` on the client |
 | Files | `box cp` both ways |
 | A client directory on the machine | reverse sshfs: the client serves SFTP into a session stream, `sshfs` on the machine mounts it. No FUSE on the client. The screenshots directory is the first use |
 | The machine's files on the client | `box mount` with `sshfs`, where the client has FUSE |
-| Notifications | a bell or notification sequence in the stream becomes a system notification |
+| Notifications | a script named `notify-send` on the machine hands the notification to the client over a connection of its own; without a session it is kept and told as one when the next opens. Not a sequence in the terminal stream: a service has no terminal, and not every terminal or multiplexer lets one through |
 | Sessions | tmux on the machine; they survive any disconnect |
 
 ## Sessions and leaving them
@@ -330,8 +331,10 @@ proxy or model), a proxy through the machine into its network.
 
 The machine is trusted less than the client.
 
-- The machine may: put text on the client clipboard, open an `http(s)` link, show a
-  notification.
+- The machine may: put text on the client clipboard and show a notification, always
+  under the target's name. A target that was allowed it (`open: true`) may also
+  open an `http(s)` link and send a picture or a film to be shown; which files are
+  taken is the client's list, not the machine's word.
 - The client gives the machine one thing: an image from the clipboard, and only
   when the shim asks. Clipboard text never travels to the machine by itself.
 - The SSH key stays on the client. The agent is forwarded with confirmation on
