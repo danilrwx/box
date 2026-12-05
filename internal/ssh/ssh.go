@@ -197,14 +197,16 @@ trap cleanup EXIT
 i=0
 while [ "$i" -lt "${#links[@]}" ]; do
   link=${links[$i]}
+  # Nothing is read for an empty one: a head asked for no bytes reads them all
+  # on some systems.
   if [ -e "$link" ] && [ ! -L "$link" ]; then
-    head -c "${sizes[$i]}" > /dev/null
+    [ "${sizes[$i]}" -eq 0 ] || head -c "${sizes[$i]}" > /dev/null
     mems[$i]=
     echo "refused $i"
   else
     mkdir -p "$(dirname "$link")"
     mems[$i]=$(mktemp "$dir/XXXXXXXXXX")
-    head -c "${sizes[$i]}" > "${mems[$i]}"
+    [ "${sizes[$i]}" -eq 0 ] || head -c "${sizes[$i]}" > "${mems[$i]}"
     ln -sfn "${mems[$i]}" "$link"
   fi
   i=$((i + 1))
