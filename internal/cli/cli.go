@@ -467,7 +467,7 @@ func (a *App) session(args []string) error {
 
 		// Before the session: a problem can still be said out loud.
 		if err := files.once(); err != nil {
-			fmt.Fprintf(a.Stderr, "box: %v\n", err)
+			a.beside(machine, "files kept in step", err)
 		}
 
 		ctx, cancel := context.WithCancel(context.Background())

@@ -74,15 +74,27 @@ func (s *syncer) once() error {
 // watch repeats once until ctx ends. It is silent: the terminal belongs to the
 // session by now, and the next round tries again anyway.
 func (s *syncer) watch(ctx context.Context, every time.Duration) {
-	ticker := time.NewTicker(every)
-	defer ticker.Stop()
+	patiently(ctx, every, s.once)
+}
+
+// patiently repeats round every so often until ctx ends. A round that failed
+// is tried again later and later, up to a minute apart: a connection with no
+// room for the command will have none three seconds on either, and asking is
+// not free. One that worked brings the pace back.
+func patiently(ctx context.Context, every time.Duration, round func() error) {
+	wait := every
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			_ = s.once()
+		case <-time.After(wait):
+		}
+
+		if round() == nil {
+			wait = every
+		} else if wait = 2 * wait; wait > 20*every {
+			wait = 20 * every
 		}
 	}
 }

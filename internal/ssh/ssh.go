@@ -260,8 +260,10 @@ func Riding(argv []string) []string {
 		return argv
 	}
 
+	// The last of them is for the connection ssh would then make by itself:
+	// it has nothing to connect through, so the machine is not even knocked at.
 	only := []string{
-		"-o", "ControlMaster=no", "-o", "BatchMode=yes",
+		"-o", "ControlMaster=no", "-o", "BatchMode=yes", "-o", "ProxyCommand=/usr/bin/false",
 		"-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "IdentityFile=/dev/null",
 		"-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
 	}

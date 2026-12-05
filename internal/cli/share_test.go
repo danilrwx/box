@@ -16,10 +16,13 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -168,5 +171,53 @@ func TestTheSharedFolderIsTheSameOnBothSides(t *testing.T) {
 	// Kept only where the connection is: box's own shared one, or Lima's.
 	if sharedConnection(machine) || !sharedConnection(config.Machine{Multiplex: true}) || !sharedConnection(config.Machine{Type: "lima"}) {
 		t.Error("which connections are shared")
+	}
+}
+
+// A round that fails is asked for less and less often, and one that works
+// brings the pace back.
+func TestAFailingRoundIsTriedLessOften(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var (
+		mu    sync.Mutex
+		times []time.Time
+		fail  = true
+	)
+
+	go patiently(ctx, 10*time.Millisecond, func() error {
+		mu.Lock()
+		defer mu.Unlock()
+
+		times = append(times, time.Now())
+
+		if fail {
+			return errors.New("no room")
+		}
+
+		return nil
+	})
+
+	time.Sleep(400 * time.Millisecond)
+
+	mu.Lock()
+	failing := len(times)
+	fail = false
+	times = nil
+	mu.Unlock()
+
+	// 10, 20, 40, 80, 160 ms apart: five or six rounds, not forty.
+	if failing < 3 || failing > 8 {
+		t.Errorf("%d rounds while failing", failing)
+	}
+
+	time.Sleep(450 * time.Millisecond)
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(times) < 10 {
+		t.Errorf("%d rounds once it worked again", len(times))
 	}
 }

@@ -156,15 +156,5 @@ func sharedConnection(machine config.Machine) bool {
 // watchShare repeats the round until ctx ends. It is silent: the terminal
 // belongs to the session by now, and the next round tries again anyway.
 func watchShare(ctx context.Context, pair *share.Pair, every time.Duration) {
-	ticker := time.NewTicker(every)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			_ = pair.Round()
-		}
-	}
+	patiently(ctx, every, pair.Round)
 }
