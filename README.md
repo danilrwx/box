@@ -21,8 +21,9 @@ on your own clipboard, a screenshot pastes into the agent. In any terminal.
 $ box server
 ```
 
-That is the whole interface. No configuration is needed for a host that ssh
-already knows.
+That is the whole interface: one binary on your computer and the ssh you
+already have. No configuration is needed for a host that ssh knows, and nothing
+is installed on the machine.
 
 <p align="center">
   <img src="docs/img/overview.svg" width="860" alt="One computer in front, any machine behind, one connection between them">
