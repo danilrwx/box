@@ -39,31 +39,11 @@ type there struct {
 	root    string // the folder, under the home there
 }
 
-// riding makes an ssh command line one that rides the connection already open
-// to the machine, or does not run. Left to itself, an ssh that finds the shared
-// connection full or gone quietly makes a new one, and a new one asks for the
-// key: a look at the folder every few seconds would be a question every few
-// seconds. With nothing to authenticate with, such a command fails at once and
-// without a word, and the next round tries again.
-func riding(argv []string) []string {
-	if len(argv) == 0 || argv[0] != "ssh" {
-		return argv
-	}
-
-	only := []string{
-		"-o", "ControlMaster=no", "-o", "BatchMode=yes",
-		"-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "IdentityFile=/dev/null",
-		"-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
-	}
-
-	return append(append([]string{"ssh"}, only...), argv[1:]...)
-}
-
 // List asks the machine for its files. A line that makes no sense is the
 // machine's listing gone wrong, and no listing at all is better than half of
 // one: files it left out would look removed.
 func (t there) List() (map[string]share.Stat, error) {
-	out, err := t.app.Output(riding(ssh.ShareList(t.machine, t.home, t.root)))
+	out, err := t.app.Output(ssh.Riding(ssh.ShareList(t.machine, t.home, t.root)))
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +77,7 @@ func (t there) Read(path string) ([]byte, error) {
 		return nil, fmt.Errorf("%q is not a path in the folder", path)
 	}
 
-	return t.app.Output(riding(ssh.ShareRead(t.machine, t.home, t.root+"/"+path)))
+	return t.app.Output(ssh.Riding(ssh.ShareRead(t.machine, t.home, t.root+"/"+path)))
 }
 
 func (t there) Write(path string, data []byte) error {
@@ -105,7 +85,7 @@ func (t there) Write(path string, data []byte) error {
 		return fmt.Errorf("%q is not a path in the folder", path)
 	}
 
-	return t.app.Push(riding(ssh.Write(t.machine, t.home, t.root+"/"+path)), data)
+	return t.app.Push(ssh.Riding(ssh.Write(t.machine, t.home, t.root+"/"+path)), data)
 }
 
 func (t there) Remove(path string) error {
@@ -113,7 +93,7 @@ func (t there) Remove(path string) error {
 		return fmt.Errorf("%q is not a path in the folder", path)
 	}
 
-	_, err := t.app.Output(riding(ssh.ShareRemove(t.machine, t.home, t.root, path)))
+	_, err := t.app.Output(ssh.Riding(ssh.ShareRemove(t.machine, t.home, t.root, path)))
 
 	return err
 }

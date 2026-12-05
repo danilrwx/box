@@ -23,20 +23,25 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"time"
 )
 
-// keeping is one keeper running on the machine (ssh.Keep), with the content in
-// its hands.
+// keeping is one keeper running on the machine (ssh.Keep), with the session's
+// files in its hands.
 type keeping struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
+	// refused are the files, by their number, whose path a real file has.
+	refused []int
 }
 
-// keep starts a keeper and hands it the content. The keeper says "ready" once
-// the secret is in place; anything else is it giving up, with the reason on
+// keep starts a keeper and hands it the contents, one after another. The
+// keeper says "refused N" for a file it will not put there and "ready" once
+// the rest are in place; anything else is it giving up, with the reason on
 // stderr.
-func keep(cmd *exec.Cmd, content []byte) (*keeping, error) {
+func keep(cmd *exec.Cmd, contents [][]byte) (*keeping, error) {
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -55,16 +60,44 @@ func keep(cmd *exec.Cmd, content []byte) (*keeping, error) {
 		return nil, err
 	}
 
-	_, err = stdin.Write(content)
+	k := &keeping{cmd: cmd, stdin: stdin}
 
-	if answer, _ := bufio.NewReader(stdout).ReadString('\n'); err != nil || answer != "ready\n" {
-		_ = stdin.Close()
-		_ = cmd.Wait()
+	// Written beside the reading: the keeper answers while it still reads.
+	written := make(chan error, 1)
 
-		return nil, errors.New(firstLine(complaint.String(), "the machine did not take it"))
+	go func() {
+		for _, content := range contents {
+			if _, err := stdin.Write(content); err != nil {
+				written <- err
+
+				return
+			}
+		}
+
+		written <- nil
+	}()
+
+	answers := bufio.NewReader(stdout)
+
+	for {
+		answer, err := answers.ReadString('\n')
+		if number, refused := strings.CutPrefix(strings.TrimSuffix(answer, "\n"), "refused "); refused {
+			if n, convErr := strconv.Atoi(number); convErr == nil {
+				k.refused = append(k.refused, n)
+			}
+
+			continue
+		}
+
+		if err != nil || answer != "ready\n" || <-written != nil {
+			_ = stdin.Close()
+			_ = cmd.Wait()
+
+			return nil, errors.New(firstLine(complaint.String(), "the machine did not take it"))
+		}
+
+		return k, nil
 	}
-
-	return &keeping{cmd: cmd, stdin: stdin}, nil
 }
 
 // alive tells the keeper we are still here. It fails once the keeper is gone.
@@ -74,29 +107,31 @@ func (k *keeping) alive() bool {
 	return err == nil
 }
 
-// end lets go: the keeper sees its input end and removes the secret.
+// end lets go: the keeper sees its input end and removes what it holds.
 func (k *keeping) end() {
 	_ = k.stdin.Close()
 	_ = k.cmd.Wait()
 }
 
-// hold puts the content on the machine with a keeper that start makes, and
-// keeps the keeper alive with a line every beat. The returned function lets go.
+// hold puts the contents on the machine with a keeper that start makes, and
+// keeps the keeper alive with a line every beat. It returns what lets go, and
+// the numbers of the files the machine would not take.
 //
 // A keeper that is gone while we are still here gave up on a line that went
-// silent: the computer slept, or the network was away for a while. The content
-// is then put back, again with every beat until it is there, so that waking up
-// is enough to have it again.
-func hold(start func(context.Context) *exec.Cmd, content []byte, beat time.Duration) (func(), error) {
+// silent: the computer slept, or the network was away for a while. The
+// contents are then put back, again with every beat until they are there, so
+// that waking up is enough to have them again.
+func hold(start func(context.Context) *exec.Cmd, contents [][]byte, beat time.Duration) (func(), []int, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 
-	keeper, err := keep(start(ctx), content)
+	keeper, err := keep(start(ctx), contents)
 	if err != nil {
 		cancel()
 
-		return nil, err
+		return nil, nil, err
 	}
 
+	refused := keeper.refused
 	stop, stopped := make(chan struct{}), make(chan struct{})
 
 	go func() {
@@ -124,7 +159,7 @@ func hold(start func(context.Context) *exec.Cmd, content []byte, beat time.Durat
 
 				// A connection that is still away fails here, or is cut short
 				// by the release below; the next beat tries again.
-				keeper, _ = keep(start(ctx), content)
+				keeper, _ = keep(start(ctx), contents)
 			}
 		}
 	}()
@@ -134,7 +169,7 @@ func hold(start func(context.Context) *exec.Cmd, content []byte, beat time.Durat
 		cancel()
 		close(stop)
 		<-stopped
-	}, nil
+	}, refused, nil
 }
 
 // secret runs a command of this computer and returns what it printed. The

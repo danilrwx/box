@@ -25,11 +25,11 @@ import (
 	"github.com/danilrwx/box/internal/ssh"
 )
 
-// variables puts the machine's environment variables there for the session
-// and returns what takes them away again. They are one more secret, a file in
-// memory, with box-env beside it to hand them to a program. A variable whose
-// command fails is said so and left out; the rest still go.
-func (a *App) variables(machine config.Machine) (release func()) {
+// variables is the file of the machine's environment variables, to be held
+// there for the session like a secret, in memory; box-env is put beside it to
+// hand them to a program. A variable whose command fails is said so and left
+// out; the rest still go.
+func (a *App) variables(machine config.Machine) []byte {
 	home := a.Getenv("HOME")
 	vars := make([]env.Var, 0, len(machine.Env))
 
@@ -51,18 +51,9 @@ func (a *App) variables(machine config.Machine) (release func()) {
 		vars = append(vars, env.Var{Name: item.Name, Value: string(value)})
 	}
 
-	if err := a.Push(ssh.Install(machine, home, env.Wrapper), []byte(env.Script)); err != nil {
-		fmt.Fprintf(a.Stderr, "box: env: %v\n", err)
+	if err := a.Push(ssh.Riding(ssh.Install(machine, home, env.Wrapper)), []byte(env.Script)); err != nil {
+		a.beside(machine, "env", err)
 	}
 
-	content := env.Render(strconv.FormatInt(time.Now().UnixNano(), 36), vars)
-
-	release, err := a.Hold(ssh.Keep(machine, home, env.File, len(content), silence(machine)), content)
-	if err != nil {
-		fmt.Fprintf(a.Stderr, "box: env: %v\n", err)
-
-		return func() {}
-	}
-
-	return release
+	return env.Render(strconv.FormatInt(time.Now().UnixNano(), 36), vars)
 }

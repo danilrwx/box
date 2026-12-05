@@ -234,6 +234,21 @@ depend on which of these you use.
 `start` and `stop` are shell commands on your computer for `box up` and `box
 down`. `start` also runs before every connection, so it must be safe to repeat.
 
+### Several sessions to one machine
+
+box keeps one connection to a machine and everything rides it: the session,
+and beside it one command that holds the secrets and variables, one for the
+clipboard's images and one for notifications. A server gives a connection a
+number of sessions, ten unless it was told otherwise (`MaxSessions` in its
+`sshd_config`), so two sessions of box to one machine have room and a third may
+not.
+
+The connection is opened first, and that is the one moment box may ask for
+your key. What it does beside the session never opens a connection of its own.
+When there is no room left, the session still opens, on a connection of its
+own, and box says once that it came without the secrets, variables, images and
+notifications; nothing asks for your key again and again.
+
 ## The clipboard
 
 A program on a remote machine has one way to reach your clipboard: it prints an

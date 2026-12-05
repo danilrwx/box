@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 
 	"github.com/danilrwx/box/internal/clipboard"
 	"github.com/danilrwx/box/internal/config"
+	"github.com/danilrwx/box/internal/env"
 	"github.com/danilrwx/box/internal/notify"
 	"github.com/danilrwx/box/internal/osc"
 	"github.com/danilrwx/box/internal/paste"
@@ -65,8 +67,13 @@ type App struct {
 	SyncEvery time.Duration
 	// Secret runs a command of this computer for a secret's content.
 	Secret func(command string) ([]byte, error)
-	// Hold keeps content on the machine with the command argv until release is called.
-	Hold func(argv []string, content []byte) (release func(), err error)
+	// Hold keeps the contents on the machine with the command argv, one keeper
+	// for them all, until release is called. refused are the numbers of those
+	// the machine would not take.
+	Hold func(argv []string, contents [][]byte) (release func(), refused []int, err error)
+	// Reach makes sure the shared connection to the machine is open: check asks
+	// whether it is, open opens it, and may ask for a key or a password.
+	Reach func(check, open []string) error
 	// Paste runs the machine's end of the image channel with the command argv
 	// and answers it from images until release is called.
 	Paste func(argv []string, images paste.Clipboard) (release func(), err error)
@@ -98,6 +105,8 @@ type App struct {
 
 	// code is what the session on the machine exited with.
 	code int
+	// full is set once a connection with no room left has been said so.
+	full bool
 }
 
 // Main runs box for the real world and returns the exit code.
@@ -135,11 +144,12 @@ func Main() int {
 
 		SyncEvery: 3 * time.Second,
 		Secret:    secret,
-		Hold: func(argv []string, content []byte) (func(), error) {
+		Hold: func(argv []string, contents [][]byte) (func(), []int, error) {
 			start := func(ctx context.Context) *exec.Cmd { return exec.CommandContext(ctx, argv[0], argv[1:]...) }
 
-			return hold(start, content, secretIdle/3)
+			return hold(start, contents, secretIdle/3)
 		},
+		Reach: reach,
 	}
 
 	// A nil pointer in an interface is not nil: leave the field empty instead.
@@ -152,7 +162,7 @@ func Main() int {
 
 // Run executes one command line.
 func (a *App) Run(args []string) int {
-	a.code = 0
+	a.code, a.full = 0, false
 
 	if err := a.command().Run(context.Background(), append([]string{"box"}, args...)); err != nil {
 		fmt.Fprintf(a.Stderr, "box: %v\n", err)
@@ -443,6 +453,15 @@ func (a *App) session(args []string) error {
 		defer forget()
 	}
 
+	// The connection first, and it alone may ask for a key or a password.
+	// Everything box does beside the session rides it and asks for nothing: a
+	// machine that has no room for one more command says so in silence, not
+	// with a question on the screen for each.
+	here := a.Getenv("HOME")
+	if err := a.Reach(ssh.Check(machine, here), ssh.Open(machine, here)); err != nil {
+		return fmt.Errorf("connecting to %q: %w", name, err)
+	}
+
 	if len(machine.Sync) > 0 {
 		files := a.syncer(machine)
 
@@ -491,35 +510,60 @@ func (a *App) session(args []string) error {
 		}
 	}
 
-	// Secrets are asked for here and held there until this function returns.
+	// Secrets and variables are asked for here and held there, by one keeper,
+	// until this function returns.
+	var (
+		kept     []ssh.Kept
+		contents [][]byte
+		names    []string
+	)
+
 	for _, item := range machine.Secrets {
 		content, err := a.Secret(item.Command)
-		if err == nil {
-			var release func()
-
-			argv := ssh.Keep(machine, a.Getenv("HOME"), item.Path, len(content), silence(machine))
-			if release, err = a.Hold(argv, content); err == nil {
-				defer release()
-			}
-		}
-
 		if err != nil {
 			fmt.Fprintf(a.Stderr, "box: secret ~/%s: %v\n", item.Path, err)
+
+			continue
 		}
+
+		kept = append(kept, ssh.Kept{Rel: item.Path, Size: len(content)})
+		contents = append(contents, content)
+		names = append(names, "secret ~/"+item.Path)
 	}
 
 	if len(machine.Env) > 0 {
-		defer a.variables(machine)()
+		content := a.variables(machine)
+
+		kept = append(kept, ssh.Kept{Rel: env.File, Size: len(content)})
+		contents = append(contents, content)
+		names = append(names, "env")
+	}
+
+	if len(kept) > 0 {
+		argv := ssh.Riding(ssh.Keep(machine, a.Getenv("HOME"), kept, silence(machine)))
+
+		release, refused, err := a.Hold(argv, contents)
+		if err != nil {
+			a.beside(machine, "secrets and variables", err)
+		} else {
+			defer release()
+		}
+
+		for _, n := range refused {
+			if n >= 0 && n < len(names) {
+				fmt.Fprintf(a.Stderr, "box: %s: there is a file at ~/%s already; box will not replace it\n", names[n], kept[n].Rel)
+			}
+		}
 	}
 
 	// Images from this clipboard, for as long as the session lasts. Not being
 	// able to is no reason not to open it.
 	if machine.Images && a.Images != nil {
-		argv := ssh.Paste(machine, a.Getenv("HOME"), paste.Server(secretIdle))
+		argv := ssh.Riding(ssh.Paste(machine, a.Getenv("HOME"), paste.Server(secretIdle)))
 		if release, err := a.Paste(argv, a.Images); err == nil {
 			defer release()
 		} else {
-			fmt.Fprintf(a.Stderr, "box: images from the clipboard: %v\n", err)
+			a.beside(machine, "images from the clipboard", err)
 		}
 	}
 
@@ -537,11 +581,11 @@ func (a *App) session(args []string) error {
 	}
 
 	if opens := home.Open != nil || home.File != nil; home.Show != nil || opens {
-		argv := ssh.Notify(machine, a.Getenv("HOME"), notify.Server(secretIdle, home.Show != nil, opens))
+		argv := ssh.Riding(ssh.Notify(machine, a.Getenv("HOME"), notify.Server(secretIdle, home.Show != nil, opens)))
 		if release, err := a.Notify(argv, home); err == nil {
 			defer release()
 		} else {
-			fmt.Fprintf(a.Stderr, "box: notifications and opening: %v\n", err)
+			a.beside(machine, "notifications and opening", err)
 		}
 	}
 
@@ -580,6 +624,41 @@ func attach(argv []string, onCopy func([]byte) bool) (int, error) {
 	}
 
 	return code, err
+}
+
+// beside says that something box does beside the session could not be done.
+// A connection with no room left says so for each thing asked of it, in ssh's
+// own words; that is told once and plainly, and the session opens without
+// them.
+func (a *App) beside(machine config.Machine, what string, err error) {
+	if !strings.Contains(err.Error(), "refused by peer") {
+		fmt.Fprintf(a.Stderr, "box: %s: %v\n", what, err)
+
+		return
+	}
+
+	if a.full {
+		return
+	}
+
+	a.full = true
+
+	fmt.Fprintf(a.Stderr, "box: the connection to %q has no room for more: a server gives one connection a number of sessions, "+
+		"and the sessions open to this machine have them all. This one opens without what box brings beside it "+
+		"(secrets, variables, the clipboard's images, notifications); close another and open it again to have them.\n", machine.Name)
+}
+
+// reach opens the shared connection unless it is open. What ssh has to say or
+// to ask goes to the terminal.
+func reach(check, open []string) error {
+	if probe(check) == nil {
+		return nil
+	}
+
+	cmd := exec.Command(open[0], open[1:]...)
+	cmd.Stdin, cmd.Stderr = os.Stdin, os.Stderr
+
+	return cmd.Run()
 }
 
 func output(argv []string) ([]byte, error) {

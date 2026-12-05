@@ -20,6 +20,7 @@ package ssh
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -160,28 +161,54 @@ func ShareRemove(m config.Machine, home, root, rel string) []string {
 			"while [ \"$d\" != \"$top\" ] && rmdir -- \"$d\" 2>/dev/null; do d=${d%/*}; done; :")
 }
 
-// keeper holds one secret on the machine for as long as someone feeds it lines.
-// The content lives in memory (the user's runtime directory, a tmpfs) behind a
-// link at the path the programs expect. When the input ends, or stays silent
-// for longer than the idle time, both are removed: a session that ended and a
-// connection that died look the same from here. With no idle time (0) only the
-// end of the input removes them.
+// keeper holds what a session brought, secrets and the file of variables, on
+// the machine for as long as someone feeds it lines. Each is in memory (the
+// user's runtime directory, a tmpfs) behind a link at the path the programs
+// expect. When the input ends, or stays silent for longer than the idle time,
+// all of them are removed: a session that ended and a connection that died
+// look the same from here. With no idle time (0) only the end of the input
+// removes them.
 //
-// A real file at the path is never replaced, and a link that a newer session
-// has pointed elsewhere is left to it.
+// One keeper holds them all: every command to a machine is a session of the
+// one connection, and a server gives a connection ten.
+//
+// A real file at a path is never replaced: that one is refused, by its number,
+// and the rest are held. A link that a newer session has pointed elsewhere is
+// left to it.
 const keeper = `set -eu
 umask 077
-link=%s size=%d idle=%d
-if [ -e "$link" ] && [ ! -L "$link" ]; then
-  echo "there is a file at $link already; box will not replace it" >&2
-  exit 1
-fi
+idle=%d
+links=(%s)
+sizes=(%s)
 dir=${XDG_RUNTIME_DIR:-/dev/shm}/box
-mkdir -p "$dir" "$(dirname "$link")"
-mem=$(mktemp "$dir/XXXXXXXXXX")
-trap 'rm -f "$mem"; [ "$(readlink "$link" 2>/dev/null)" != "$mem" ] || rm -f "$link"' EXIT
-head -c "$size" > "$mem"
-ln -sfn "$mem" "$link"
+mkdir -p "$dir"
+mems=()
+cleanup() {
+  i=0
+  while [ "$i" -lt "${#mems[@]}" ]; do
+    if [ -n "${mems[$i]}" ]; then
+      rm -f "${mems[$i]}"
+      [ "$(readlink "${links[$i]}" 2>/dev/null)" != "${mems[$i]}" ] || rm -f "${links[$i]}"
+    fi
+    i=$((i + 1))
+  done
+}
+trap cleanup EXIT
+i=0
+while [ "$i" -lt "${#links[@]}" ]; do
+  link=${links[$i]}
+  if [ -e "$link" ] && [ ! -L "$link" ]; then
+    head -c "${sizes[$i]}" > /dev/null
+    mems[$i]=
+    echo "refused $i"
+  else
+    mkdir -p "$(dirname "$link")"
+    mems[$i]=$(mktemp "$dir/XXXXXXXXXX")
+    head -c "${sizes[$i]}" > "${mems[$i]}"
+    ln -sfn "${mems[$i]}" "$link"
+  fi
+  i=$((i + 1))
+done
 echo ready
 if [ "$idle" -gt 0 ]; then
   while IFS= read -r -t "$idle" _; do :; done
@@ -190,14 +217,56 @@ else
 fi
 `
 
-// Keep is the command line that holds a secret at rel on the machine. It
-// reads size bytes of content on its standard input, answers "ready", and then
-// expects a line more often than every idle seconds; with idle 0 it waits for
-// the input to end, however long that takes.
-func Keep(m config.Machine, home, rel string, size int, idle time.Duration) []string {
-	script := fmt.Sprintf(keeper, shell.QuoteHome("~/"+rel), size, int(idle.Seconds()))
+// Kept is one thing a keeper holds: where it is on the machine, under the
+// home, and how many bytes it is.
+type Kept struct {
+	Rel  string
+	Size int
+}
+
+// Keep is the command line that holds the session's files on the machine. It
+// reads the content of each on its standard input, one after another, says
+// "refused N" for one whose path is taken by a real file, answers "ready", and
+// then expects a line more often than every idle seconds; with idle 0 it waits
+// for the input to end, however long that takes.
+func Keep(m config.Machine, home string, kept []Kept, idle time.Duration) []string {
+	links := make([]string, len(kept))
+	sizes := make([]string, len(kept))
+
+	for i, item := range kept {
+		links[i] = shell.QuoteHome("~/" + item.Rel)
+		sizes[i] = strconv.Itoa(item.Size)
+	}
+
+	script := fmt.Sprintf(keeper, int(idle.Seconds()), strings.Join(links, " "), strings.Join(sizes, " "))
 
 	return command(m, home, false, "exec bash -c "+shell.Quote(script))
+}
+
+// Open is the command line that opens the shared connection to the machine
+// and does nothing else. It is the one that may ask for a key or a password.
+func Open(m config.Machine, home string) []string {
+	return command(m, home, false, "true")
+}
+
+// Riding makes an ssh command line one that rides the connection already open
+// to the machine, or does not run. Left to itself, an ssh that finds the
+// shared connection full or gone quietly makes a new one, and a new one asks
+// for the key: every command box sends beside a session would be a question on
+// the screen. With nothing to authenticate with, such a command fails at once
+// and without a word.
+func Riding(argv []string) []string {
+	if len(argv) == 0 || argv[0] != "ssh" {
+		return argv
+	}
+
+	only := []string{
+		"-o", "ControlMaster=no", "-o", "BatchMode=yes",
+		"-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "IdentityFile=/dev/null",
+		"-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
+	}
+
+	return append(append([]string{"ssh"}, only...), argv[1:]...)
 }
 
 // Check asks whether the shared connection to the machine is already open: ssh

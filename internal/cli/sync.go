@@ -56,7 +56,7 @@ func (s *syncer) once() error {
 				continue
 			}
 
-			err = s.app.Push(ssh.Write(s.machine, s.home, file.There), content)
+			err = s.app.Push(ssh.Riding(ssh.Write(s.machine, s.home, file.There)), content)
 		}
 
 		if err != nil {

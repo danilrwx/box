@@ -25,6 +25,7 @@ import (
 
 	"github.com/danilrwx/box/internal/config"
 	"github.com/danilrwx/box/internal/notify"
+	"github.com/danilrwx/box/internal/ssh"
 )
 
 // The machine is a second home right here: what ssh would run there is run by
@@ -136,7 +137,7 @@ func TestTheSharedFolderIsTheSameOnBothSides(t *testing.T) {
 
 	// What is asked of the machine rides the open connection and never makes one:
 	// a new one would ask for the key, every few seconds.
-	asked := riding([]string{"ssh", "-F", "config", "vm", "true"})
+	asked := ssh.Riding([]string{"ssh", "-F", "config", "vm", "true"})
 	if asked[0] != "ssh" || asked[len(asked)-3] != "config" || !slices.Contains(asked, "IdentityAgent=none") || !slices.Contains(asked, "ControlMaster=no") {
 		t.Errorf("asked with %q", asked)
 	}

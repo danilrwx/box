@@ -81,11 +81,15 @@ type world struct {
 	during func()            // runs while the session is open
 	events []string          // secrets held and released, and the session, in order
 
-	probes  []string          // what was asked of ssh for its exit code
-	answers map[string]bool   // which of those succeed, by a word in the question
-	asked   []string          // prompts shown for a password
-	env     map[string]string // what ssh would inherit
-	made    []string          // directories made on this computer
+	probes  []string // what was asked of ssh for its exit code
+	reached []string // the machines a connection was opened to
+	riding  []bool   // whether each keeper was told to ride that connection
+	// unreachable is what opening a connection answers.
+	unreachable error
+	answers     map[string]bool   // which of those succeed, by a word in the question
+	asked       []string          // prompts shown for a password
+	env         map[string]string // what ssh would inherit
+	made        []string          // directories made on this computer
 }
 
 func newWorld(t *testing.T, configuration string) *world {
@@ -200,16 +204,41 @@ func newWorld(t *testing.T, configuration string) *world {
 
 			return []byte("<" + command + ">"), nil
 		},
-		Hold: func(argv []string, content []byte) (func(), error) {
+		Hold: func(argv []string, contents [][]byte) (func(), []int, error) {
 			command := argv[len(argv)-1]
 			// The keeper script travels quoted as one word; undo that for reading.
 			command = strings.ReplaceAll(command, `'\''`, "'")
-			path := command[strings.Index(command, "link=")+5 : strings.Index(command, " size=")]
+			links := regexp.MustCompile(`(?m)^links=\((.*)\)$`).FindStringSubmatch(command)[1]
+			// One word each, as the shell would read them: none of these has a space.
+			paths := strings.Fields(links)
 
-			w.events = append(w.events, "hold "+path+" = "+string(content))
-			w.idle = append(w.idle, regexp.MustCompile(` idle=(\d+)`).FindStringSubmatch(command)[1])
+			var refused []int
 
-			return func() { w.events = append(w.events, "release "+path) }, nil
+			for i, path := range paths {
+				if strings.Contains(path, "taken") {
+					refused = append(refused, i)
+
+					continue
+				}
+
+				w.events = append(w.events, "hold "+path+" = "+string(contents[i]))
+			}
+
+			w.idle = append(w.idle, regexp.MustCompile(`(?m)^idle=(\d+)$`).FindStringSubmatch(command)[1])
+			w.riding = append(w.riding, slices.Contains(argv, "IdentityAgent=none"))
+
+			return func() {
+				for i := len(paths) - 1; i >= 0; i-- {
+					if !slices.Contains(refused, i) {
+						w.events = append(w.events, "release "+paths[i])
+					}
+				}
+			}, refused, nil
+		},
+		Reach: func(check, open []string) error {
+			w.reached = append(w.reached, open[len(open)-2])
+
+			return w.unreachable
 		},
 		Local: func(line string) error {
 			w.local = append(w.local, line)
@@ -573,9 +602,74 @@ targets:
 			t.Fatal(w.err.String())
 		}
 
-		if !reflect.DeepEqual(w.idle, []string{want, want}) {
-			t.Errorf("%q: the keepers were given %q", setting, w.idle)
+		// One keeper for the secret and the variables together.
+		if !reflect.DeepEqual(w.idle, []string{want}) {
+			t.Errorf("%q: the keeper was given %q", setting, w.idle)
 		}
+	}
+}
+
+// The connection is opened first and by itself, the one thing that may ask
+// for a key. What box does beside the session rides it: one keeper for all
+// that is held, told never to make a connection of its own. A path a real
+// file has is said so, and the rest are held.
+func TestEverythingBesideTheSessionRidesOneConnection(t *testing.T) {
+	config := `
+targets:
+  server:
+    secrets:
+      - {path: ~/.netrc, command: pass show netrc}
+      - {path: ~/.taken, command: pass show taken}
+    env:
+      - {name: A, value: b}
+`
+	w := newWorld(t, config)
+
+	if code := w.app.Run([]string{"server"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	if !reflect.DeepEqual(w.reached, []string{"server"}) || !reflect.DeepEqual(w.riding, []bool{true}) {
+		t.Errorf("reached %q, keepers riding %v", w.reached, w.riding)
+	}
+
+	if len(w.events) != 5 || w.events[2] != `session with password ""` ||
+		w.events[3] != `release "$HOME"/'.local/state/box/env'` || w.events[4] != `release "$HOME"/'.netrc'` {
+		t.Errorf("events %q", w.events)
+	}
+
+	if got := w.err.String(); got != "box: secret ~/.taken: there is a file at ~/.taken already; box will not replace it\n" {
+		t.Errorf("stderr %q", got)
+	}
+
+	// A connection with no room left: said once and plainly, whatever was asked
+	// of it, and the session still opens.
+	w = newWorld(t, config)
+	w.app.Hold = func([]string, [][]byte) (func(), []int, error) {
+		return nil, nil, errors.New("mux_client_request_session: session request failed: Session open refused by peer")
+	}
+	w.app.Push = func([]string, []byte) error {
+		return errors.New("exit status 255: mux_client_request_session: session request failed: Session open refused by peer")
+	}
+
+	if code := w.app.Run([]string{"server"}); code != 0 || !reflect.DeepEqual(w.events, []string{`session with password ""`}) {
+		t.Errorf("exit %d, events %q", code, w.events)
+	}
+
+	if got := w.err.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, `the connection to "server" has no room for more`) {
+		t.Errorf("stderr %q", got)
+	}
+
+	// A machine that cannot be reached: said once, and nothing else is tried.
+	w = newWorld(t, config)
+	w.unreachable = errors.New("exit status 255")
+
+	if code := w.app.Run([]string{"server"}); code != 1 || len(w.events) != 0 {
+		t.Errorf("exit %d, events %q", code, w.events)
+	}
+
+	if got := w.err.String(); got != `box: connecting to "server": exit status 255`+"\n" {
+		t.Errorf("stderr %q", got)
 	}
 }
 
