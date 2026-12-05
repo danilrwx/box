@@ -58,7 +58,7 @@ func TestMachine(t *testing.T) {
 
 	want := map[string]config.Machine{
 		"vm": {
-			Name: "vm", Type: "lima", Images: true, Notifications: true, Label: "Lima instance default", Destination: "lima-default",
+			Name: "vm", Type: "lima", StartApart: true, Images: true, Notifications: true, Label: "Lima instance default", Destination: "lima-default",
 			SSHArgs:     []string{"-F", "~/.lima/default/ssh.config"},
 			Start:       "limactl list --format '{{.Status}}' default | grep -qx Running || limactl start default",
 			Stop:        "limactl stop default",

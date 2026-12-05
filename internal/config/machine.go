@@ -49,6 +49,9 @@ type Machine struct {
 
 	Start string
 	Stop  string
+	// StartApart says the start command is run apart from the terminal: what it
+	// leaves running must not die with the window box was started in.
+	StartApart bool
 
 	// Multiplexer is what holds the session: Auto, "tmux", "zellij", "herdr",
 	// None, or Custom with its command in Attach. Session is the name a bare
@@ -368,6 +371,9 @@ func (t Target) lima(m *Machine) error {
 	m.SSHArgs = []string{"-F", "~/.lima/" + instance + "/ssh.config"}
 	m.Multiplex = false
 	m.Start = "limactl list --format '{{.Status}}' " + instance + " | grep -qx Running || limactl start " + instance
+	// limactl leaves the VM's own process behind, and with the vz driver that
+	// process is the VM.
+	m.StartApart = true
 	m.Stop = "limactl stop " + instance
 
 	return nil

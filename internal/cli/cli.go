@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -55,6 +56,9 @@ type App struct {
 	Attach func(argv []string, onCopy func(text []byte) bool) (int, error)
 	// Local runs a shell line on this computer.
 	Local func(line string) error
+	// Apart runs a shell line on this computer in a session of its own, with
+	// no terminal: what it leaves running outlives the window.
+	Apart func(line string) error
 	// WriteFile replaces a file of this computer, whole or not at all.
 	WriteFile func(path string, content []byte) error
 	// Push runs the command argv with content on its standard input.
@@ -137,6 +141,7 @@ func Main() int {
 		GOOS:      runtime.GOOS,
 		Attach:    attach,
 		Local:     local,
+		Apart:     apart,
 		Push:      push,
 		Output:    output,
 		ReadFile:  os.ReadFile,
@@ -393,6 +398,10 @@ func (a *App) power(command string, args []string) error {
 		return fmt.Errorf("target %q has nothing to run for %q: set start and stop", machine.Name, command)
 	}
 
+	if command == "up" && machine.StartApart {
+		return a.Apart(line)
+	}
+
 	return a.Local(line)
 }
 
@@ -439,7 +448,12 @@ func (a *App) session(args []string) error {
 	}
 
 	if machine.Start != "" {
-		if err := a.Local(machine.Start); err != nil {
+		start := a.Local
+		if machine.StartApart {
+			start = a.Apart
+		}
+
+		if err := start(machine.Start); err != nil {
 			return fmt.Errorf("bringing %q up: %w", name, err)
 		}
 	}
@@ -715,6 +729,19 @@ func push(argv []string, content []byte) error {
 func local(line string) error {
 	cmd := exec.Command("sh", "-c", line)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
+
+	return cmd.Run()
+}
+
+// apart runs a shell line in a session of its own, without a terminal. A
+// program that starts a machine leaves a process behind, and one left in the
+// terminal's session belongs to the window: a terminal that is closed takes it
+// along, some of them after asking. With the vz driver of Lima that process is
+// the VM itself. What the line prints still comes to the terminal.
+func apart(line string) error {
+	cmd := exec.Command("sh", "-c", line)
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
 	return cmd.Run()
 }

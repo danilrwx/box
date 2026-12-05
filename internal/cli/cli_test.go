@@ -82,6 +82,7 @@ type world struct {
 	events []string          // secrets held and released, and the session, in order
 
 	probes  []string // what was asked of ssh for its exit code
+	apart   []string // the lines that were run apart from the terminal
 	reached []string // the machines a connection was opened to
 	riding  []bool   // whether each keeper was told to ride that connection
 	// unreachable is what opening a connection answers.
@@ -245,6 +246,12 @@ func newWorld(t *testing.T, configuration string) *world {
 
 			return nil
 		},
+		Apart: func(line string) error {
+			w.local = append(w.local, line)
+			w.apart = append(w.apart, line)
+
+			return nil
+		},
 	}
 
 	return w
@@ -296,6 +303,12 @@ func TestSession(t *testing.T) {
 
 			if !reflect.DeepEqual(w.local, tt.local) {
 				t.Errorf("local %q, want %q", w.local, tt.local)
+			}
+
+			// A Lima VM is the process limactl leaves behind: started apart from
+			// the terminal, or the window that is closed takes the VM along.
+			if lima := strings.Contains(strings.Join(tt.local, " "), "limactl start"); lima != (len(w.apart) > 0) {
+				t.Errorf("run apart from the terminal: %q", w.apart)
 			}
 		})
 	}
