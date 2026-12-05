@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -123,6 +124,10 @@ type Target struct {
 	// addresses in its browser, pictures and films in its viewers. Unset means
 	// no: a machine that opens things here has to be one you trust.
 	Open bool `yaml:"open"`
+	// Ports are ports of the machine that answer on this computer's localhost
+	// while a session is open: a number, the same on both sides, or
+	// "here:there".
+	Ports []PortEntry `yaml:"ports"`
 
 	// SSH are extra arguments for ssh, before the host.
 	SSH []string `yaml:"ssh"`
@@ -284,6 +289,37 @@ func (f *File) check() error {
 		if _, ok := f.Targets[f.Default]; !ok {
 			return fmt.Errorf("default: %q: there is no such target", f.Default)
 		}
+	}
+
+	return nil
+}
+
+// PortEntry is one port of ports: the one on this computer and the one on the
+// machine.
+type PortEntry struct {
+	Here, There int
+}
+
+// UnmarshalYAML reads a number, the same port on both sides, or "here:there".
+func (e *PortEntry) UnmarshalYAML(node *yaml.Node) error {
+	bad := fmt.Errorf(`line %d: a port is a number, or "here:there", each from 1 to 65535`, node.Line)
+
+	if node.Kind != yaml.ScalarNode {
+		return bad
+	}
+
+	here, there, both := strings.Cut(node.Value, ":")
+	if !both {
+		there = here
+	}
+
+	var err error
+	if e.Here, err = strconv.Atoi(here); err != nil {
+		return bad
+	}
+
+	if e.There, err = strconv.Atoi(there); err != nil {
+		return bad
 	}
 
 	return nil

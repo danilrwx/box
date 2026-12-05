@@ -1032,6 +1032,68 @@ func TestNotificationsForTheSession(t *testing.T) {
 	}
 }
 
+// A port the target lists answers on this computer for the session, asked of
+// the connection that is open and taken away after. One that cannot be had is
+// said so, and the session opens.
+func TestPortsOfTheMachineAnswerHereForTheSession(t *testing.T) {
+	w := newWorld(t, "targets: {server: {ports: [3000, \"8080:80\"]}}")
+	w.answers["-O forward"] = true
+	w.answers["-O cancel"] = true
+
+	if code := w.app.Run([]string{"server"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	var asked []string
+
+	for _, probe := range w.probes {
+		asked = append(asked, probe[strings.Index(probe, "-O "):])
+	}
+
+	sort.Strings(asked)
+
+	want := []string{
+		"-O cancel -L 3000:localhost:3000 server", "-O cancel -L 8080:localhost:80 server",
+		"-O forward -L 3000:localhost:3000 server", "-O forward -L 8080:localhost:80 server",
+	}
+	if !reflect.DeepEqual(asked, want) {
+		t.Errorf("asked %q", asked)
+	}
+
+	w = newWorld(t, "targets: {server: {ports: [3000]}}")
+
+	if code := w.app.Run([]string{"server"}); code != 0 || !strings.Contains(w.err.String(), "box: port 3000: port 3000 of this computer is taken") {
+		t.Errorf("exit %d, stderr %q", code, w.err.String())
+	}
+}
+
+// A page that is on the machine, or comes back to it after a sign-in, gets the
+// machine's port here before the browser is sent to it.
+func TestAPageThatLeadsBackToTheMachineGetsItsPort(t *testing.T) {
+	w := newWorld(t, "targets: {server: {open: true, notifications: false}}")
+	w.answers["-O forward"] = true
+
+	var opened []string
+
+	w.app.Open = func(address string) { opened = append(opened, address) }
+	w.app.Notify = func(_ []string, home notify.Home) (func(), error) {
+		// By now the port has to be there.
+		home.Open("https://gitlab.example.org/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A7171%2Fauth")
+
+		opened = append(opened, "after "+strings.Join(w.probes, "; "))
+
+		return func() {}, nil
+	}
+
+	if code := w.app.Run([]string{"server"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	if len(opened) != 2 || !strings.HasPrefix(opened[0], "https://gitlab.example.org/") || !strings.Contains(opened[1], "-O forward -L 7171:localhost:7171 server") {
+		t.Errorf("opened %q", opened)
+	}
+}
+
 // A page is opened here only for a target that was allowed it: a machine that
 // opens pages in this browser has to be one you trust.
 func TestOpeningOnlyForATargetThatMay(t *testing.T) {

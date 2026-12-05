@@ -74,6 +74,8 @@ type Machine struct {
 	Sync []SyncFile
 	// Share is the folder kept the same both ways; nil when there is none.
 	Share *SyncFile
+	// Ports are the machine's ports brought to this computer's localhost.
+	Ports []Port
 	// Secrets are held in the order they are written.
 	Secrets []Secret
 	// Env are the variables box-env gives a program, in the order written.
@@ -109,6 +111,11 @@ const (
 )
 
 // SyncFile is a file under the home here and where it goes under the home
+// Port is a port of the machine and the port of this computer it answers on.
+type Port struct {
+	Here, There int
+}
+
 // there.
 type SyncFile struct {
 	Here, There string
@@ -499,6 +506,19 @@ func (t Target) finish(m Machine) (Machine, error) {
 		}
 
 		m.Sync = append(m.Sync, SyncFile{Here: here, There: there})
+	}
+
+	for _, entry := range t.Ports {
+		// Below 1024 this computer gives a port to root alone.
+		if entry.Here < 1024 || entry.Here > 65535 || entry.There < 1 || entry.There > 65535 {
+			return Machine{}, fmt.Errorf("port %d:%d: a port here is from 1024 to 65535, one on the machine from 1 to 65535", entry.Here, entry.There)
+		}
+
+		if slices.ContainsFunc(m.Ports, func(p Port) bool { return p.Here == entry.Here }) {
+			return Machine{}, fmt.Errorf("port %d is listed twice", entry.Here)
+		}
+
+		m.Ports = append(m.Ports, Port(entry))
 	}
 
 	if t.Share != nil {

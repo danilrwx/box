@@ -549,3 +549,30 @@ func TestASharedFolderIsUnderTheHomeOnBothSides(t *testing.T) {
 		}
 	}
 }
+
+func TestPortsAreANumberOrHereAndThere(t *testing.T) {
+	file, err := config.Parse("targets: {a: {ports: [3000, \"8080:80\"]}}")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	machine, err := file.Machine("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []config.Port{{Here: 3000, There: 3000}, {Here: 8080, There: 80}}; !reflect.DeepEqual(machine.Ports, want) {
+		t.Errorf("ports %+v", machine.Ports)
+	}
+
+	for _, bad := range []string{"[80]", "[0]", "[70000]", "[\"3000:0\"]", "[web]", "[3000, 3000]", "[\"3000:80\", \"3000:81\"]", "[[1, 2]]"} {
+		file, err := config.Parse("targets: {a: {ports: " + bad + "}}")
+		if err == nil {
+			_, err = file.Machine("a")
+		}
+
+		if err == nil {
+			t.Errorf("ports %s were taken", bad)
+		}
+	}
+}

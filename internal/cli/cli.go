@@ -576,8 +576,33 @@ func (a *App) session(args []string) error {
 		home.Show = func(notice notify.Notice) { a.Show(machine.Name, notice) }
 	}
 
+	// The machine's ports that answer on this computer's localhost: those the
+	// target lists, from the start.
+	brought := a.ports(machine)
+	defer brought.close()
+
+	for _, port := range machine.Ports {
+		if err := brought.bring(port.Here, port.There); err != nil {
+			fmt.Fprintf(a.Stderr, "box: port %d: %v\n", port.Here, err)
+		}
+	}
+
 	if machine.Open {
-		home.Open, home.File = a.Open, a.File
+		home.File = a.File
+
+		// A page on the machine itself, or one that comes back to it after a
+		// sign-in, needs the machine's port here before the browser asks for it.
+		if a.Open != nil {
+			home.Open = func(address string) {
+				for _, port := range loopbackPorts(address) {
+					if err := brought.bring(port, port); err != nil && a.Show != nil {
+						a.Show(machine.Name, notify.Notice{Urgency: "normal", App: "box", Title: fmt.Sprintf("The page needs port %d of the machine", port), Body: err.Error()})
+					}
+				}
+
+				a.Open(address)
+			}
+		}
 	}
 
 	if opens := home.Open != nil || home.File != nil; home.Show != nil || opens {

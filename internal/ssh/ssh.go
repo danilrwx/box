@@ -243,6 +243,27 @@ func Keep(m config.Machine, home string, kept []Kept, idle time.Duration) []stri
 	return command(m, home, false, "exec bash -c "+shell.Quote(script))
 }
 
+// Forward is the command line that asks the shared connection to bring a port
+// of the machine to this computer's localhost: here is the port on this
+// computer, there the one on the machine. It asks the connection that is open
+// and never makes one.
+func Forward(m config.Machine, home string, here, there int) []string {
+	return control(m, home, "forward", here, there)
+}
+
+// Unforward is the command line that takes such a port away again.
+func Unforward(m config.Machine, home string, here, there int) []string {
+	return control(m, home, "cancel", here, there)
+}
+
+func control(m config.Machine, home, what string, here, there int) []string {
+	argv := append([]string{"ssh"}, Args(m, home)...)
+
+	// "localhost" on both ends: whichever of the two families a program
+	// listens on there, and a browser asks for here.
+	return append(argv, "-O", what, "-L", fmt.Sprintf("%d:localhost:%d", here, there), m.Destination)
+}
+
 // Open is the command line that opens the shared connection to the machine
 // and does nothing else. It is the one that may ask for a key or a password.
 func Open(m config.Machine, home string) []string {

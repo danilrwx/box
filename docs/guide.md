@@ -13,6 +13,7 @@ are.
 - [Screenshots](#screenshots)
 - [Notifications](#notifications)
 - [Opening things at home](#opening-things-at-home)
+- [Ports](#ports)
 - [Files kept in step](#files-kept-in-step)
 - [A shared folder](#a-shared-folder)
 - [Secrets for the length of a session](#secrets-for-the-length-of-a-session)
@@ -371,8 +372,39 @@ everything, and hand a file to your viewers. Give it to machines you trust.
 - **A computer someone sits at keeps its own.** A program that has a display
   there gets the real `xdg-open`, and so does anything box does not open.
 
+- **A page on the machine itself comes with its port.** An address on
+  `localhost` is the machine's own, and your browser would look for it on your
+  computer. box brings that [port](#ports) here first, and the same for a page
+  that says where to come back to: the sign-in of a command-line tool opens a
+  page elsewhere with `redirect_uri=http://localhost:7171/...` in it, and the
+  way back then works. So `glab auth login` on the machine finishes in the
+  browser on your desk.
+
 It travels the same way as [notifications](#notifications), and needs the same
 of the machine.
+
+## Ports
+
+A web interface started on the machine listens on the machine's `localhost`,
+and your browser is not there. `ports` brings a port of the machine to the
+`localhost` of your computer while a session is open:
+
+```yaml
+targets:
+  dev:
+    ports:
+      - 3000            # the machine's 3000 on your localhost:3000
+      - "8080:80"       # the machine's 80 on your localhost:8080
+```
+
+- **Over the connection that is open.** Nothing new is opened to the machine
+  and nothing is asked of you; the port is closed again when the session ends.
+- **Only on your `localhost`.** Nobody else on your network reaches it.
+- **A port that is taken** on your computer is said so, and the session opens
+  without it. Ports below 1024 are not yours to give, so the port here is from
+  1024 up; the one on the machine may be any.
+- **Without listing them:** with `open: true`, `xdg-open http://localhost:3000`
+  on the machine brings the port and opens the page in one go.
 
 ## Files kept in step
 
@@ -554,6 +586,7 @@ signatures while you are connected; an agent that confirms every use
 | `images` | `false` to keep box's `xclip`, `wl-paste` and `wl-copy` off the machine |
 | `notifications` | `false` to keep box's `notify-send` off the machine |
 | `open` | `true` to let programs on the machine open web addresses and media files on your computer |
+| `ports` | ports of the machine that answer on your `localhost`: a number, or `"here:there"` |
 | `sync` | files kept the same on the machine |
 | `share` | a folder kept the same on both sides, both ways |
 | `secrets` | files on the machine for the length of a session |

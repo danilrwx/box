@@ -207,9 +207,9 @@ is not needed.
 |---|---|
 | Clipboard from the machine | OSC 52 caught in the terminal stream; shims for `xclip`, `wl-copy`, `xsel`, `pbcopy` |
 | Images to the machine | scripts named `xclip` and `wl-paste` on the machine ask the client for the image |
-| Links | a script named `xdg-open` on the machine hands an `http(s)` address to the client, for a target with `open: true`. Still to come: `$BROWSER` and `sensible-browser`, and a `localhost:PORT` link that gets its port forwarded first |
+| Links | a script named `xdg-open` on the machine hands an `http(s)` address to the client, for a target with `open: true`. A `localhost:PORT` address, or one carried along as the place to come back to, gets its port forwarded first. Still to come: `$BROWSER` and `sensible-browser` |
 | Pictures and films from the machine | the same `xdg-open` sends the file to the client, which opens it with its own viewer and keeps it for a day. Only kinds that show: nothing that runs |
-| Ports | from the config, and new listening ports on the machine are noticed and offered: a web UI under development opens at the same `localhost:PORT` on the client |
+| Ports | from the config (`ports`), over the shared connection, for the length of the session; and for a page opened from the machine that needs one. Still to come: noticing new listening ports on the machine and offering them |
 | Files | `box cp` both ways |
 | A client directory on the machine | reverse sshfs: the client serves SFTP into a session stream, `sshfs` on the machine mounts it. No FUSE on the client. The screenshots directory is the first use |
 | The machine's files on the client | `box mount` with `sshfs`, where the client has FUSE |
