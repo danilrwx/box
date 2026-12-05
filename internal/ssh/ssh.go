@@ -197,16 +197,18 @@ trap cleanup EXIT
 i=0
 while [ "$i" -lt "${#links[@]}" ]; do
   link=${links[$i]}
-  # Nothing is read for an empty one: a head asked for no bytes reads them all
-  # on some systems.
+  # Byte by byte, with dd: the files come one after another down one pipe, and a
+  # head that reads ahead, as the one of macOS does, takes the next file's
+  # beginning with it. They are secrets, not archives; nothing is read for an
+  # empty one.
   if [ -e "$link" ] && [ ! -L "$link" ]; then
-    [ "${sizes[$i]}" -eq 0 ] || head -c "${sizes[$i]}" > /dev/null
+    [ "${sizes[$i]}" -eq 0 ] || dd bs=1 count="${sizes[$i]}" > /dev/null 2>&1
     mems[$i]=
     echo "refused $i"
   else
     mkdir -p "$(dirname "$link")"
     mems[$i]=$(mktemp "$dir/XXXXXXXXXX")
-    [ "${sizes[$i]}" -eq 0 ] || head -c "${sizes[$i]}" > "${mems[$i]}"
+    [ "${sizes[$i]}" -eq 0 ] || dd bs=1 count="${sizes[$i]}" > "${mems[$i]}" 2>/dev/null
     ln -sfn "${mems[$i]}" "$link"
   fi
   i=$((i + 1))
