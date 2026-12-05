@@ -39,7 +39,6 @@ targets:
     agent: true
     ssh: ["-J", "jump"]
     session: main
-    start: wake build
 
   cluster:
     type: d8
@@ -58,16 +57,15 @@ func TestMachine(t *testing.T) {
 
 	want := map[string]config.Machine{
 		"vm": {
-			Name: "vm", Type: "lima", StartApart: true, Images: true, Notifications: true, Label: "Lima instance default", Destination: "lima-default",
+			Name: "vm", Type: "lima", Images: true, Notifications: true, Label: "Lima instance default", Destination: "lima-default",
 			SSHArgs:     []string{"-F", "~/.lima/default/ssh.config"},
-			Start:       "limactl list --format '{{.Status}}' default | grep -qx Running || limactl start default",
-			Stop:        "limactl stop default",
+			Up:          "limactl start default",
 			Multiplexer: "auto", Session: "work", Dir: "~/w",
 		},
 		"server": {Name: "server", Type: "ssh", Images: true, Notifications: true, Label: "host server", Destination: "server", Multiplex: true, Multiplexer: "auto", Session: "work"},
 		"build": {
 			Name: "build", Type: "ssh", Images: true, Notifications: true, Label: "host build.example.com", Destination: "dev@build.example.com", Multiplex: true,
-			SSHArgs: []string{"-J", "jump", "-A"}, Start: "wake build", Multiplexer: "auto", Session: "main",
+			SSHArgs: []string{"-J", "jump", "-A"}, Multiplexer: "auto", Session: "main",
 		},
 		"cluster": {
 			Name: "cluster", Type: "d8", Images: true, Notifications: true, Label: "VM dev in namespace team", Destination: "cloud@dev.team", Multiplex: true,
@@ -152,9 +150,10 @@ targets:
 		t.Errorf("cluster: %q %q", cluster.Destination, cluster.SSHArgs)
 	}
 
-	// The VM in the middle is brought up before anything goes through it.
-	if !strings.HasPrefix(cluster.Start, "limactl list") {
-		t.Errorf("cluster starts with %q", cluster.Start)
+	// Nothing is brought up, the VM in the middle neither; what brings a machine
+	// up is only ever said, and of a VM in a cluster box has nothing to say.
+	if cluster.Up != "" {
+		t.Errorf("cluster is brought up with %q", cluster.Up)
 	}
 
 	inner, err := file.Machine("inner")
@@ -165,8 +164,8 @@ targets:
 	wantArgs = []string{
 		"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-jump-%%C' '-o' 'ControlPersist=10m' '-a' 'jump.example.com' -W %h:%p`,
 	}
-	if !reflect.DeepEqual(inner.SSHArgs, wantArgs) || inner.Start != "" {
-		t.Errorf("inner: %q, start %q", inner.SSHArgs, inner.Start)
+	if !reflect.DeepEqual(inner.SSHArgs, wantArgs) {
+		t.Errorf("inner: %q", inner.SSHArgs)
 	}
 }
 
@@ -261,7 +260,7 @@ func TestPodman(t *testing.T) {
 	}
 
 	if machine.Reach != "podman exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR" || machine.Destination != "dev@api.podman" ||
-		machine.Start != "podman start api >/dev/null" || machine.Label != "container api" {
+		machine.Up != "podman start api" || machine.Label != "container api" {
 		t.Errorf("%+v", machine)
 	}
 }
@@ -573,6 +572,21 @@ func TestPortsAreANumberOrHereAndThere(t *testing.T) {
 
 		if err == nil {
 			t.Errorf("ports %s were taken", bad)
+		}
+	}
+}
+
+// box leads to machines and does not bring them up or down. The keys of an
+// earlier box that did are refused by name, not passed over in silence.
+func TestStartAndStopAreGone(t *testing.T) {
+	for _, key := range []string{"start: wake build", "stop: sleep build"} {
+		file, err := config.Parse("targets:\n  build:\n    host: build.example.com\n    " + key + "\n")
+		if err == nil {
+			_, err = file.Machine("build")
+		}
+
+		if err == nil || !strings.Contains(err.Error(), "no longer starts or stops machines") {
+			t.Errorf("%s: %v", key, err)
 		}
 	}
 }

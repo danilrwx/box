@@ -29,7 +29,6 @@ box                  # the session on the default target
 box server             # another target
 box server api         # a named session there
 box ls               # targets and their state
-box up|down TARGET   # the commands the target names, if any
 box setup TARGET     # copy and run your setup script (planned)
 box cp, box mount, box forward   # planned
 ```
@@ -68,8 +67,10 @@ client (macOS / Debian / OpenBSD)            machine
 └──────────────────────────────┘
 ```
 
-- A **backend** creates, starts, stops and removes a machine, and says how to reach
-  it over SSH. Nothing else. Everything below is written once, on top of SSH.
+- A **backend** says how to reach a machine over SSH, and nothing else. Creating,
+  starting, stopping and removing a machine was once meant to be its work too; it
+  is the work of the tool that owns the machine, and box never does it.
+  Everything below is written once, on top of SSH.
 - The **daemon** on the client keeps the connections, so the clipboard and files
   work whether or not a terminal window is open. `box` works without it, only
   without the background features.
@@ -87,19 +88,17 @@ targets:
   vm:
     host: lima-default
     ssh: ["-F", "~/.lima/default/ssh.config"]
-    start: limactl start default
-    stop: limactl stop default
 ```
 
 A type fills these in from a shorter description:
 
-| Type | The machine | Start and stop | How SSH reaches it |
-|---|---|---|---|
-| `ssh` | any host | none | `~/.ssh/config`, jump hosts included |
-| `lima` | a VM on this computer, or `on` another host | `limactl` | Lima's own `ssh.config` |
-| `d8` | a VM in Deckhouse Virtualization | none by default | `ProxyCommand d8 v port-forward --stdio=true VM.NAMESPACE 22` |
-| `docker` | a container with an SSH server in its image | `docker start`, `docker stop` | `ProxyCommand docker exec -i NAME sshd -i` |
-| `k8s` | a pod with an SSH server in its image | none | `ProxyCommand kubectl exec -i POD -- sshd -i` |
+| Type | The machine | How SSH reaches it |
+|---|---|---|
+| `ssh` | any host | `~/.ssh/config`, jump hosts included |
+| `lima` | a VM on this computer, or `on` another host | Lima's own `ssh.config` |
+| `d8` | a VM in Deckhouse Virtualization | `ProxyCommand d8 v port-forward --stdio=true VM.NAMESPACE 22` |
+| `docker` | a container with an SSH server in its image | `ProxyCommand docker exec -i NAME sshd -i` |
+| `k8s` | a pod with an SSH server in its image | `ProxyCommand kubectl exec -i POD -- sshd -i` |
 
 `d8` goes through the Kubernetes API. `d8 v port-forward` can carry UDP as well as
 TCP, but both ride the same API connection, so UDP there buys nothing: such a VM
@@ -115,8 +114,7 @@ speaks to the API itself), `lima` needs Lima.
 `via: TARGET` moves the reaching to another target. The line that gets to the
 machine (`ssh -W` for a host, the `d8` command for a cluster VM) is run on that
 target over ssh, as this target's ProxyCommand. The tool and its credentials
-stay on a machine that has them anyway; the machine in the middle is brought up
-first. One hop only: a chain of them is `~/.ssh/config`'s job.
+stay on a machine that has them anyway. One hop only: a chain of them is `~/.ssh/config`'s job.
 
 Often the credentials on that machine are root's (a cluster master: the
 kubeconfig is in root's home). `sudo: true` on the machine in the middle runs

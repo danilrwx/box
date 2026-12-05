@@ -37,8 +37,8 @@ it is not in your clipboard. You take a screenshot and the agent cannot see it.
 The connection drops and the key is asked for again.
 
 `box` is the thin layer that makes the machine feel local again. It does not
-create machines and does not set them up. It gets you in and keeps the small
-things working.
+create machines, set them up, start or stop them: it is the bridge over ssh.
+It gets you in and keeps the small things working.
 
 - **One command, one session.** `box` attaches to your session on the machine,
   creating it the first time, in tmux, zellij or what you name. Close the
@@ -167,8 +167,6 @@ box TARGET            the session on that target, or on any host ssh knows
 box TARGET SESSION    another session there
 box ls                the configured targets
 box default [TARGET]  the target of a bare "box": show it, or choose it
-box up TARGET         bring the machine up
-box down TARGET       stop it
 box version
 ```
 

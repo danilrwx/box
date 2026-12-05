@@ -136,8 +136,8 @@ type Target struct {
 	// decision to the ssh configuration when unset.
 	Agent *bool `yaml:"agent"`
 
-	// Start brings the machine up if it is not; it runs before every connection,
-	// so it must be safe to repeat. Stop is for "box down".
+	// Start and Stop are keys of an earlier box, which brought machines up and
+	// down. They are read only to say that they are gone.
 	Start string `yaml:"start"`
 	Stop  string `yaml:"stop"`
 

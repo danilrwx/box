@@ -84,8 +84,10 @@ targets:
     instance: default    # the name in "limactl list"; "default" when left out
 ```
 
-box uses the ssh configuration Lima writes for the instance, and starts the VM
-before connecting if it is not running.
+box uses the ssh configuration Lima writes for the instance. It does not start
+the VM: that is Lima's, and a VM started from a terminal window can die with
+the window. If the instance is not running, box says so and names the command
+that brings it up, `limactl start default`.
 
 ### Pods
 
@@ -117,7 +119,8 @@ targets:
 ```
 
 The same as a pod, with `docker exec` or `podman exec` carrying the connection.
-box starts a stopped container before entering it and does not create one. A
+box enters a container that is running; it neither creates one nor starts a
+stopped one, and says `docker start NAME` when that is what is missing. A
 container that publishes its SSH port is simply a host:
 
 ```yaml
@@ -164,8 +167,8 @@ targets:
 ```
 
 `box web` goes to `master-0` over ssh and from there into the pod. For a plain
-host, `via` makes the other target a jump host. The machine in the middle is
-brought up first if it has a `start`. Nothing of yours is left on it: files,
+host, `via` makes the other target a jump host. Nothing of yours is left on
+the machine in the middle: files,
 secrets and the agent go to the target only, and it never gets your agent. A
 `context` in such a target is looked up in that machine's kubeconfig.
 
@@ -232,8 +235,16 @@ leaving ends what ran in it.
 Everything else box does, the clipboard, screenshots, files, secrets, does not
 depend on which of these you use.
 
-`start` and `stop` are shell commands on your computer for `box up` and `box
-down`. `start` also runs before every connection, so it must be safe to repeat.
+### A machine that is not running
+
+box leads to a machine. It does not create one, set one up, start or stop one:
+each kind has a tool of its own for that (`limactl`, `docker`, the cluster),
+and a machine's life should not hang on the window a session was opened in.
+
+When a machine cannot be reached, box says so, and for the kinds it knows it
+names what brings them up. The keys `start` and `stop` and the commands
+`box up` and `box down` of earlier versions are gone; a configuration that
+still has the keys is told so.
 
 ### Several sessions to one machine
 
@@ -593,4 +604,3 @@ signatures while you are connected; an agent that confirms every use
 | `on_silence` | `keep` to leave secrets and variables on the machine while the connection is silent; `clear` (the default) removes and restores them |
 | `env` | variables for programs started with `box-env` |
 | `ssh` | extra arguments for ssh |
-| `start`, `stop` | shell commands that bring the machine up and down |

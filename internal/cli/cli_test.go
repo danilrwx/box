@@ -72,7 +72,6 @@ type world struct {
 	app      *cli.App
 	out, err bytes.Buffer
 	ssh      [][]string
-	local    []string
 	copy     func([]byte) bool
 
 	mu     sync.Mutex
@@ -82,7 +81,6 @@ type world struct {
 	events []string          // secrets held and released, and the session, in order
 
 	probes  []string // what was asked of ssh for its exit code
-	apart   []string // the lines that were run apart from the terminal
 	reached []string // the machines a connection was opened to
 	riding  []bool   // whether each keeper was told to ride that connection
 	// unreachable is what opening a connection answers.
@@ -241,17 +239,6 @@ func newWorld(t *testing.T, configuration string) *world {
 
 			return w.unreachable
 		},
-		Local: func(line string) error {
-			w.local = append(w.local, line)
-
-			return nil
-		},
-		Apart: func(line string) error {
-			w.local = append(w.local, line)
-			w.apart = append(w.apart, line)
-
-			return nil
-		},
 	}
 
 	return w
@@ -261,32 +248,31 @@ func TestSession(t *testing.T) {
 	with := func(target string, rest ...string) []string { return append(control(target), rest...) }
 
 	tests := []struct {
-		name  string
-		args  []string
-		ssh   []string
-		local []string
+		name string
+		args []string
+		ssh  []string
 	}{
 		{
-			"bare box is the default target, brought up first", nil,
+			// Only led to: bringing a VM up is its own tool's business.
+			"bare box is the default target", nil,
 			[]string{"ssh", "-F", "/home/d/.lima/default/ssh.config", "-t", "lima-default", auto("", "work")},
-			[]string{"limactl list --format '{{.Status}}' default | grep -qx Running || limactl start default"},
 		},
 		{
 			"a target",
 			[]string{"server"},
-			with("server", "-t", "server", auto("~/w", "work")), nil,
+			with("server", "-t", "server", auto("~/w", "work")),
 		},
 		{
 			"a named session",
 			[]string{"server", "api"},
-			with("server", "-t", "server", auto("~/w", "api")), nil,
+			with("server", "-t", "server", auto("~/w", "api")),
 		},
 		{
 			"a host that is only in ~/.ssh/config",
 			[]string{"build"},
-			with("build", "-t", "build", auto("", "work")), nil,
+			with("build", "-t", "build", auto("", "work")),
 		},
-		{"a login shell", []string{"plain"}, with("plain", "-t", "plain.example.com"), nil},
+		{"a login shell", []string{"plain"}, with("plain", "-t", "plain.example.com")},
 	}
 
 	for _, tt := range tests {
@@ -299,16 +285,6 @@ func TestSession(t *testing.T) {
 
 			if len(w.ssh) != 1 || !reflect.DeepEqual(w.ssh[0], tt.ssh) {
 				t.Errorf("ssh\n got %q\nwant %q", w.ssh, tt.ssh)
-			}
-
-			if !reflect.DeepEqual(w.local, tt.local) {
-				t.Errorf("local %q, want %q", w.local, tt.local)
-			}
-
-			// A Lima VM is the process limactl leaves behind: started apart from
-			// the terminal, or the window that is closed takes the VM along.
-			if lima := strings.Contains(strings.Join(tt.local, " "), "limactl start"); lima != (len(w.apart) > 0) {
-				t.Errorf("run apart from the terminal: %q", w.apart)
 			}
 		})
 	}
@@ -341,8 +317,10 @@ func TestRefusals(t *testing.T) {
 		{"an option box does not have", targets, []string{"-oProxyCommand=x"}, "flag provided but not defined"},
 		{"an option smuggled in as a target", targets, []string{"--", "-oProxyCommand=x"}, "no target"},
 		{"too many words", targets, []string{"server", "a", "b"}, "usage"},
-		{"up without a target", targets, []string{"up"}, "usage"},
-		{"down where nothing stops it", targets, []string{"down", "server"}, "set start and stop"},
+		// Commands of an earlier box: they answer, to say that they are gone.
+		{"up without a target", targets, []string{"up"}, "does not bring machines up any more"},
+		{"down", targets, []string{"down", "server"}, "does not bring machines down any more"},
+		{"a target with a key of an earlier box", "targets: {a: {host: a, start: wake a}}", []string{"a"}, "no longer starts or stops machines"},
 		{"ls with an argument", targets, []string{"ls", "x"}, "no arguments"},
 	}
 
@@ -358,30 +336,49 @@ func TestRefusals(t *testing.T) {
 				t.Errorf("stderr %q does not mention %q", w.err.String(), tt.problem)
 			}
 
-			if len(w.ssh)+len(w.local) != 0 {
-				t.Errorf("something ran: %q %q", w.ssh, w.local)
+			if len(w.ssh) != 0 {
+				t.Errorf("something ran: %q", w.ssh)
 			}
 		})
 	}
 }
 
-func TestPower(t *testing.T) {
+// box leads to a machine and leaves its life to the tool that owns it. Asked to
+// bring one up, it says so and names that tool where it knows it; a machine
+// that cannot be reached is not brought up either, only said how to.
+func TestMachinesAreLedToAndNotBroughtUp(t *testing.T) {
 	w := newWorld(t, targets)
 
-	if code := w.app.Run([]string{"down", "vm"}); code != 0 {
-		t.Fatal(w.err.String())
+	if code := w.app.Run([]string{"up", "vm"}); code != 1 {
+		t.Fatalf("exit %d", code)
 	}
 
-	if code := w.app.Run([]string{"up", "vm"}); code != 0 {
-		t.Fatal(w.err.String())
+	if got := w.err.String(); !strings.Contains(got, "does not bring machines up any more") || !strings.Contains(got, `for "vm" that is: limactl start default`) {
+		t.Errorf("stderr %q", got)
 	}
 
-	want := []string{
-		"limactl stop default",
-		"limactl list --format '{{.Status}}' default | grep -qx Running || limactl start default",
+	if len(w.ssh)+len(w.reached) != 0 {
+		t.Errorf("something ran: %q %q", w.ssh, w.reached)
 	}
-	if !reflect.DeepEqual(w.local, want) || len(w.ssh) != 0 {
-		t.Errorf("local %q, ssh %q", w.local, w.ssh)
+
+	// The VM is stopped: the session does not open, and box says what starts it.
+	w = newWorld(t, targets)
+	w.unreachable = errors.New("exit status 255")
+
+	if code := w.app.Run(nil); code != 1 || len(w.ssh) != 0 {
+		t.Fatalf("exit %d, ran %q", code, w.ssh)
+	}
+
+	if got := w.err.String(); !strings.Contains(got, `connecting to "vm": exit status 255`) || !strings.Contains(got, "bring it up first: limactl start default") {
+		t.Errorf("stderr %q", got)
+	}
+
+	// A plain host: nothing to say about what brings it up.
+	w = newWorld(t, targets)
+	w.unreachable = errors.New("exit status 255")
+
+	if code := w.app.Run([]string{"server"}); code != 1 || strings.Contains(w.err.String(), "bring it up") {
+		t.Errorf("exit %d, stderr %q", code, w.err.String())
 	}
 }
 
@@ -441,7 +438,7 @@ func TestCopyIsDeclinedWithoutAClipboard(t *testing.T) {
 func TestCompletionOffersTheTargets(t *testing.T) {
 	w := newWorld(t, targets)
 
-	if code := w.app.Run([]string{"up", "--generate-shell-completion"}); code != 0 {
+	if code := w.app.Run([]string{"default", "--generate-shell-completion"}); code != 0 {
 		t.Fatal(w.err.String())
 	}
 
@@ -849,14 +846,13 @@ func TestContainers(t *testing.T) {
 		name   string
 		target string
 		argv   []string
-		local  []string
 	}{
 		{
+			// A stopped one is not started: that is docker's to do.
 			"a local container: docker exec carries the connection",
 			"api",
 			with(control("api"), []string{"-o", "ProxyCommand=docker exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR"}, unpinned,
 				[]string{"-A", "-t", "dev@api.docker", auto("/src", "work")}),
-			[]string{"docker start api >/dev/null"},
 		},
 		{
 			"a container on another machine: docker runs there",
@@ -865,13 +861,11 @@ func TestContainers(t *testing.T) {
 				"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-build-%%C' '-o' 'ControlPersist=10m' ` +
 					`'-a' 'build.example.com' 'docker exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR'`,
 			}, unpinned, []string{"-t", "api.docker", auto("", "work")}),
-			[]string{"'ssh' '-a' 'build.example.com' 'docker start api >/dev/null'"},
 		},
 		{
 			"a container that publishes a port is a host",
 			"published",
 			with(control("published"), []string{"-p", "2222", "-t", "localhost", auto("", "work")}),
-			nil,
 		},
 	}
 
@@ -885,10 +879,6 @@ func TestContainers(t *testing.T) {
 
 			if len(w.ssh) != 1 || !reflect.DeepEqual(w.ssh[0], tt.argv) {
 				t.Errorf("command\n got %q\nwant %q", w.ssh, tt.argv)
-			}
-
-			if !reflect.DeepEqual(w.local, tt.local) {
-				t.Errorf("local %q, want %q", w.local, tt.local)
 			}
 		})
 	}

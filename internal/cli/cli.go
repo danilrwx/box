@@ -12,8 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
-	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -54,11 +54,6 @@ type App struct {
 	// Attach runs the command argv on the terminal and returns its exit code. Every
 	// clipboard request in its output goes to onCopy.
 	Attach func(argv []string, onCopy func(text []byte) bool) (int, error)
-	// Local runs a shell line on this computer.
-	Local func(line string) error
-	// Apart runs a shell line on this computer in a session of its own, with
-	// no terminal: what it leaves running outlives the window.
-	Apart func(line string) error
 	// WriteFile replaces a file of this computer, whole or not at all.
 	WriteFile func(path string, content []byte) error
 	// Push runs the command argv with content on its standard input.
@@ -140,8 +135,6 @@ func Main() int {
 		LookPath:  exec.LookPath,
 		GOOS:      runtime.GOOS,
 		Attach:    attach,
-		Local:     local,
-		Apart:     apart,
 		Push:      push,
 		Output:    output,
 		ReadFile:  os.ReadFile,
@@ -183,12 +176,12 @@ func (a *App) Run(args []string) int {
 func (a *App) command() *ucli.Command {
 	path, _ := config.Path(a.Getenv)
 
-	target := func(name, usage string) *ucli.Command {
+	// up and down were commands of an earlier box. They still answer, to say so.
+	gone := func(name string) *ucli.Command {
 		return &ucli.Command{
-			Name:          name,
-			Usage:         usage,
-			ArgsUsage:     "TARGET",
-			ShellComplete: a.completeTargets,
+			Name:            name,
+			Hidden:          true,
+			SkipFlagParsing: true,
 			Action: func(_ context.Context, cmd *ucli.Command) error {
 				return a.power(name, cmd.Args().Slice())
 			},
@@ -243,8 +236,8 @@ func (a *App) command() *ucli.Command {
 					return a.fallback(cmd.Args().Slice())
 				},
 			},
-			target("up", "bring the machine up"),
-			target("down", "stop it"),
+			gone("up"),
+			gone("down"),
 			{
 				// What ssh runs for a target behind sudo; not for people.
 				Name:            "_proxy",
@@ -374,35 +367,25 @@ func (a *App) fallback(args []string) error {
 	return a.WriteFile(path, []byte(changed))
 }
 
+// power answers "box up" and "box down", which an earlier box had: it does not
+// bring machines up or down any more, and says what does where it knows.
 func (a *App) power(command string, args []string) error {
+	said := fmt.Sprintf("box does not bring machines %s any more: it leads to a machine and leaves its life to the tool that owns it", command)
+
 	if len(args) != 1 {
-		return fmt.Errorf("usage: box %s TARGET", command)
+		return errors.New(said)
 	}
 
 	file, _, err := a.file()
 	if err != nil {
-		return err
+		return errors.New(said)
 	}
 
-	machine, err := file.Machine(args[0])
-	if err != nil {
-		return err
+	if machine, err := file.Machine(args[0]); err == nil && machine.Up != "" && command == "up" {
+		said += "; for " + strconv.Quote(machine.Name) + " that is: " + machine.Up
 	}
 
-	line := machine.Start
-	if command == "down" {
-		line = machine.Stop
-	}
-
-	if line == "" {
-		return fmt.Errorf("target %q has nothing to run for %q: set start and stop", machine.Name, command)
-	}
-
-	if command == "up" && machine.StartApart {
-		return a.Apart(line)
-	}
-
-	return a.Local(line)
+	return errors.New(said)
 }
 
 func (a *App) session(args []string) error {
@@ -447,17 +430,6 @@ func (a *App) session(args []string) error {
 		}
 	}
 
-	if machine.Start != "" {
-		start := a.Local
-		if machine.StartApart {
-			start = a.Apart
-		}
-
-		if err := start(machine.Start); err != nil {
-			return fmt.Errorf("bringing %q up: %w", name, err)
-		}
-	}
-
 	if machine.Sudo != nil {
 		forget, err := a.sudo(machine)
 		if err != nil {
@@ -473,6 +445,11 @@ func (a *App) session(args []string) error {
 	// with a question on the screen for each.
 	here := a.Getenv("HOME")
 	if err := a.Reach(ssh.Check(machine, here), ssh.Open(machine, here)); err != nil {
+		// box does not bring a machine up; it can say what does.
+		if machine.Up != "" {
+			return fmt.Errorf("connecting to %q: %w\n\nIf it is not running, bring it up first: %s", name, err, machine.Up)
+		}
+
 		return fmt.Errorf("connecting to %q: %w", name, err)
 	}
 
@@ -724,26 +701,6 @@ func push(argv []string, content []byte) error {
 	}
 
 	return nil
-}
-
-func local(line string) error {
-	cmd := exec.Command("sh", "-c", line)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
-
-	return cmd.Run()
-}
-
-// apart runs a shell line in a session of its own, without a terminal. A
-// program that starts a machine leaves a process behind, and one left in the
-// terminal's session belongs to the window: a terminal that is closed takes it
-// along, some of them after asking. With the vz driver of Lima that process is
-// the VM itself. What the line prints still comes to the terminal.
-func apart(line string) error {
-	cmd := exec.Command("sh", "-c", line)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-
-	return cmd.Run()
 }
 
 // replaceFile writes content beside path and moves it into place, with the

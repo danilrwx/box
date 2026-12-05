@@ -47,11 +47,10 @@ type Machine struct {
 	// Lima already does, in its own ssh configuration.
 	Multiplex bool
 
-	Start string
-	Stop  string
-	// StartApart says the start command is run apart from the terminal: what it
-	// leaves running must not die with the window box was started in.
-	StartApart bool
+	// Up is what brings such a machine up, for a person to run: box only says
+	// it when the machine cannot be reached, and never runs it. Empty where box
+	// has nothing to say.
+	Up string
 
 	// Multiplexer is what holds the session: Auto, "tmux", "zellij", "herdr",
 	// None, or Custom with its command in Attach. Session is the name a bare
@@ -263,27 +262,9 @@ func (f *File) via(m *Machine, target Target) error {
 
 	m.Label += ", through " + target.Via
 
-	// A container's docker is on that machine too. Under sudo it is left alone:
-	// starting it is not worth a second password.
-	if m.Type == "docker" || m.Type == "podman" {
-		for _, line := range []*string{&m.Start, &m.Stop} {
-			switch {
-			case !strings.HasPrefix(*line, m.Type+" "):
-			case sudo:
-				*line = ""
-			default:
-				*line = shell.Join(append(append(append([]string{"ssh"}, hop.SSHArgs...), "-a", hop.Destination), *line))
-			}
-		}
-	}
-
-	// The machine in the middle comes up first.
-	if hop.Start != "" {
-		if m.Start != "" {
-			m.Start = hop.Start + " && " + m.Start
-		} else {
-			m.Start = hop.Start
-		}
+	// What brings the machine up is said for the machine it is on.
+	if m.Up != "" {
+		m.Up = "on " + target.Via + ": " + m.Up
 	}
 
 	return nil
@@ -370,11 +351,7 @@ func (t Target) lima(m *Machine) error {
 	m.Label = "Lima instance " + instance
 	m.SSHArgs = []string{"-F", "~/.lima/" + instance + "/ssh.config"}
 	m.Multiplex = false
-	m.Start = "limactl list --format '{{.Status}}' " + instance + " | grep -qx Running || limactl start " + instance
-	// limactl leaves the VM's own process behind, and with the vz driver that
-	// process is the VM.
-	m.StartApart = true
-	m.Stop = "limactl stop " + instance
+	m.Up = "limactl start " + instance
 
 	return nil
 }
@@ -440,8 +417,7 @@ func (t Target) docker(m *Machine, tool string) error {
 	m.Reach = tool + " exec -i " + t.Container + " " + sshd
 	m.SSHArgs = append([]string{"-o", "ProxyCommand=" + m.Reach}, unpinned...)
 	m.Label = "container " + t.Container
-	m.Start = tool + " start " + t.Container + " >/dev/null"
-	m.Stop = tool + " stop " + t.Container + " >/dev/null"
+	m.Up = tool + " start " + t.Container
 
 	return nil
 }
@@ -595,12 +571,11 @@ func (t Target) finish(m Machine) (Machine, error) {
 		m.SSHArgs = append(m.SSHArgs, "-a")
 	}
 
-	if t.Start != "" {
-		m.Start = t.Start
-	}
-
-	if t.Stop != "" {
-		m.Stop = t.Stop
+	// Keys of an earlier box. Said plainly: a machine that used to come up by
+	// itself and no longer does should not be a riddle.
+	if t.Start != "" || t.Stop != "" {
+		return Machine{}, errors.New("start and stop are keys of an earlier box: it no longer starts or stops machines, " +
+			"it only leads to them; remove them and bring the machine up with its own tool")
 	}
 
 	m.Dir = t.Dir

@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -220,30 +219,5 @@ func TestAFailingRoundIsTriedLessOften(t *testing.T) {
 
 	if len(times) < 10 {
 		t.Errorf("%d rounds once it worked again", len(times))
-	}
-}
-
-// What starts a machine is run in a session of its own, with no terminal: the
-// process it leaves behind does not belong to the window.
-func TestAStartCommandIsRunApartFromTheTerminal(t *testing.T) {
-	out := filepath.Join(t.TempDir(), "session")
-
-	// ps says which session the shell is in; its leader is the shell itself.
-	if err := apart(`echo "$$ $(ps -o sid= -p $$ | tr -d ' ')" > '` + out + `'`); err != nil {
-		t.Fatal(err)
-	}
-
-	said, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var pid, sid string
-	if _, err := fmt.Sscan(string(said), &pid, &sid); err != nil || pid != sid {
-		t.Errorf("the line ran as %q: not the leader of a session of its own", said)
-	}
-
-	if apart("exit 3") == nil {
-		t.Error("a line that failed was not said so")
 	}
 }
