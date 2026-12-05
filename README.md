@@ -132,6 +132,7 @@ on a machine that already has them. The [guide](docs/guide.md) has every key.
 | **Screenshots** | A program that asks `xclip` or `wl-paste` for an image gets the one on your clipboard. Only images, only when asked. |
 | **Notifications** | `notify-send` on the machine shows on your screen, under the target's name. What was said while you were away is told as one. |
 | **Opening** | With `open: true`, `xdg-open` on the machine opens a web address in your browser and a photo or a video in your viewer. Only during a session, nothing that runs. |
+| **A shared folder** | `share: ~/exchange` keeps a folder the same on both sides while a session is open: put a file in on one, it is on the other. |
 | **Files** (`sync`) | Files made on your computer and needed there, an SSH certificate or a list of hosts, are kept the same on the machine while you work. |
 | **Secrets** (`secrets`) | A token from your password manager is on the machine, in memory, for as long as the session lasts, and gone within half a minute of a connection that died. After your laptop sleeps it is put back. |
 | **Variables** (`env`) | An API key is in your shells on the machine while the session is open and gone from them when it ends, or given to one program alone with `box-env`. |
@@ -150,7 +151,7 @@ Each is explained in the [guide](docs/guide.md).
 | ✅ | hosts, Lima VMs, pods, containers, Deckhouse VMs; one target through another |
 | ✅ | the clipboard from the machine, in any terminal |
 | ✅ | screenshots: an image from your clipboard into an agent on the machine |
-| ✅ | files kept in step; secrets and environment variables for the length of a session |
+| ✅ | files kept in step and a folder shared both ways; secrets and environment variables for the length of a session |
 | ✅ | notifications from the machine on your screen; `xdg-open` there opens links in your browser, photos and videos in your viewer |
 | ⏳ | `localhost` logins: a page that sends the browser back to a port on the machine |
 | ⏳ | ports: a web UI started on the machine answers on your `localhost` |

@@ -520,3 +520,32 @@ func TestLoad(t *testing.T) {
 		t.Error("a missing file was accepted")
 	}
 }
+
+func TestASharedFolderIsUnderTheHomeOnBothSides(t *testing.T) {
+	file, err := config.Parse("targets:\n  a: {share: ~/exchange}\n  b: {share: {from: ~/out, to: ~/in/box}}\n  c:\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, want := range map[string]*config.SyncFile{"a": {Here: "exchange", There: "exchange"}, "b": {Here: "out", There: "in/box"}, "c": nil} {
+		machine, err := file.Machine(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := machine.Share; (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("%s: %+v, want %+v", name, got, want)
+		}
+	}
+
+	for _, bad := range []string{"/tmp/exchange", "~/", "~/../up", "exchange"} {
+		file, err := config.Parse("targets: {a: {share: " + bad + "}}")
+		if err == nil {
+			_, err = file.Machine("a")
+		}
+
+		if err == nil {
+			t.Errorf("share %q was taken", bad)
+		}
+	}
+}

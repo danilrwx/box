@@ -90,6 +90,9 @@ type Target struct {
 	// For what is made here and needed there: a signed SSH certificate, a list
 	// of hosts. An entry is a path, the same on both sides, or "from" and "to".
 	Sync []SyncEntry `yaml:"sync"`
+	// Share is a folder under this computer's home that box keeps the same as
+	// one on the machine, both ways, while a session is open.
+	Share *SyncEntry `yaml:"share"`
 
 	// Secrets are files that exist on the machine only while a session is open:
 	// the path under the home there, and the command on this computer that

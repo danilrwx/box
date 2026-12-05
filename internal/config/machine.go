@@ -72,6 +72,8 @@ type Machine struct {
 
 	// Sync are the files to keep in step.
 	Sync []SyncFile
+	// Share is the folder kept the same both ways; nil when there is none.
+	Share *SyncFile
 	// Secrets are held in the order they are written.
 	Secrets []Secret
 	// Env are the variables box-env gives a program, in the order written.
@@ -497,6 +499,20 @@ func (t Target) finish(m Machine) (Machine, error) {
 		}
 
 		m.Sync = append(m.Sync, SyncFile{Here: here, There: there})
+	}
+
+	if t.Share != nil {
+		here, err := underHome("share", t.Share.From)
+		if err != nil {
+			return Machine{}, err
+		}
+
+		there, err := underHome("share", t.Share.To)
+		if err != nil {
+			return Machine{}, err
+		}
+
+		m.Share = &SyncFile{Here: here, There: there}
 	}
 
 	for _, entry := range t.Secrets {

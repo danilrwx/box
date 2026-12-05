@@ -14,6 +14,7 @@ are.
 - [Notifications](#notifications)
 - [Opening things at home](#opening-things-at-home)
 - [Files kept in step](#files-kept-in-step)
+- [A shared folder](#a-shared-folder)
 - [Secrets for the length of a session](#secrets-for-the-length-of-a-session)
 - [Environment variables](#environment-variables)
 - [The SSH agent](#the-ssh-agent)
@@ -385,6 +386,38 @@ certificate with the key in your forwarded agent.
 
 Do not list secrets here. A synced file is a file on the machine.
 
+## A shared folder
+
+Sometimes a file just has to get across: a log to read at home, an archive to
+unpack there, a build to try. `share` names a folder that is the same on both
+sides while a session is open:
+
+```yaml
+targets:
+  dev:
+    share: ~/exchange          # the same path there, or from and to
+```
+
+Put a file into it on either side and it is on the other within seconds;
+change it or remove it, and the same happens there. It is two ordinary folders
+that box compares, not a mount: the machine needs nothing for it but a shell
+and GNU `find`, so it works in a pod as on a server.
+
+- **Only this folder.** Nothing outside it is read or written on either side.
+- **Changed on both sides at once**, your computer's version stays, and the
+  machine's is kept beside it as `NAME.from-TARGET`. Nothing anyone wrote is
+  lost; a notification says so.
+- **A machine that cannot be reached removes nothing.** A folder that could not
+  be read is unknown, not empty.
+- **Files, whole.** Each is read into memory to be carried, so one larger than
+  256 MiB is left where it is, with a word about it. Empty folders and links do
+  not travel.
+- **It stays.** When the session ends the two folders are as they were last
+  made equal. This is not for secrets: a shared file is a file on the machine.
+
+The look at the machine is a command over ssh every few seconds; where each
+command is a connection of its own, it is asked five times less often.
+
 ## Secrets for the length of a session
 
 A token that a program insists on reading from a file should not stay on the
@@ -506,6 +539,7 @@ signatures while you are connected; an agent that confirms every use
 | `notifications` | `false` to keep box's `notify-send` off the machine |
 | `open` | `true` to let programs on the machine open web addresses and media files on your computer |
 | `sync` | files kept the same on the machine |
+| `share` | a folder kept the same on both sides, both ways |
 | `secrets` | files on the machine for the length of a session |
 | `on_silence` | `keep` to leave secrets and variables on the machine while the connection is silent; `clear` (the default) removes and restores them |
 | `env` | variables for programs started with `box-env` |

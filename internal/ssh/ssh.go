@@ -134,6 +134,32 @@ func Install(m config.Machine, home, rel string) []string {
 			"mkdir -p "+dir+" && cat > "+file+".box-new && chmod 755 "+file+".box-new && mv "+file+".box-new "+file)
 }
 
+// ShareList is the command line that lists the regular files of the folder at
+// rel on the machine, a line each: path, size and time of writing, parted by
+// tabs. The folder is made if it is not there.
+func ShareList(m config.Machine, home, rel string) []string {
+	dir := shell.QuoteHome("~/" + rel)
+
+	return command(m, home, false,
+		"umask 077 && mkdir -p "+dir+" && cd "+dir+" && find . -type f -printf '%P\\t%s\\t%T@\\n'")
+}
+
+// ShareRead is the command line that prints the file at rel on the machine.
+func ShareRead(m config.Machine, home, rel string) []string {
+	return command(m, home, false, "cat -- "+shell.QuoteHome("~/"+rel))
+}
+
+// ShareRemove is the command line that removes the file at rel on the machine,
+// and the folders it leaves empty, up to but not including the folder root.
+func ShareRemove(m config.Machine, home, root, rel string) []string {
+	file := shell.QuoteHome("~/" + root + "/" + rel)
+	top := shell.QuoteHome("~/" + root)
+
+	return command(m, home, false,
+		"f="+file+"; top="+top+"; rm -f -- \"$f\"; d=${f%/*}; "+
+			"while [ \"$d\" != \"$top\" ] && rmdir -- \"$d\" 2>/dev/null; do d=${d%/*}; done; :")
+}
+
 // keeper holds one secret on the machine for as long as someone feeds it lines.
 // The content lives in memory (the user's runtime directory, a tmpfs) behind a
 // link at the path the programs expect. When the input ends, or stays silent

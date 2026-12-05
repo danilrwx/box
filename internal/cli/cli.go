@@ -57,6 +57,8 @@ type App struct {
 	WriteFile func(path string, content []byte) error
 	// Push runs the command argv with content on its standard input.
 	Push func(argv []string, content []byte) error
+	// Output runs the command argv and returns what it printed.
+	Output func(argv []string) ([]byte, error)
 	// ReadFile reads a file of this computer.
 	ReadFile func(path string) ([]byte, error)
 	// SyncEvery is how often the sync files are looked at during a session.
@@ -127,6 +129,7 @@ func Main() int {
 		Attach:    attach,
 		Local:     local,
 		Push:      push,
+		Output:    output,
 		ReadFile:  os.ReadFile,
 		WriteFile: replaceFile,
 
@@ -463,6 +466,29 @@ func (a *App) session(args []string) error {
 		}()
 	}
 
+	if machine.Share != nil {
+		folder := a.sharer(machine)
+
+		// Before the session: a problem can still be said out loud.
+		if err := folder.Round(); err != nil {
+			fmt.Fprintf(a.Stderr, "box: the shared folder: %v\n", err)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+
+		go func() {
+			defer close(done)
+
+			watchShare(ctx, folder, a.shareEvery(machine))
+		}()
+
+		defer func() {
+			cancel()
+			<-done
+		}()
+	}
+
 	// Secrets are asked for here and held there until this function returns.
 	for _, item := range machine.Secrets {
 		content, err := a.Secret(item.Command)
@@ -552,6 +578,21 @@ func attach(argv []string, onCopy func([]byte) bool) (int, error) {
 	}
 
 	return code, err
+}
+
+func output(argv []string) ([]byte, error) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+
+	var complaint bytes.Buffer
+
+	cmd.Stderr = &complaint
+
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", err, firstLine(complaint.String(), "no word of why"))
+	}
+
+	return out, nil
 }
 
 func push(argv []string, content []byte) error {
