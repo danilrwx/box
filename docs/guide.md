@@ -415,8 +415,9 @@ and GNU `find`, so it works in a pod as on a server.
 - **It stays.** When the session ends the two folders are as they were last
   made equal. This is not for secrets: a shared file is a file on the machine.
 
-The look at the machine is a command over ssh every few seconds; where each
-command is a connection of its own, it is asked five times less often.
+The look at the machine is a command every few seconds over the connection
+the session already has, and never a new one: a new connection would ask for
+your key each time. Of several sessions to one target, one keeps the folder.
 
 ## Secrets for the length of a session
 

@@ -17,9 +17,11 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/danilrwx/box/internal/config"
@@ -37,11 +39,31 @@ type there struct {
 	root    string // the folder, under the home there
 }
 
+// riding makes an ssh command line one that rides the connection already open
+// to the machine, or does not run. Left to itself, an ssh that finds the shared
+// connection full or gone quietly makes a new one, and a new one asks for the
+// key: a look at the folder every few seconds would be a question every few
+// seconds. With nothing to authenticate with, such a command fails at once and
+// without a word, and the next round tries again.
+func riding(argv []string) []string {
+	if len(argv) == 0 || argv[0] != "ssh" {
+		return argv
+	}
+
+	only := []string{
+		"-o", "ControlMaster=no", "-o", "BatchMode=yes",
+		"-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "IdentityFile=/dev/null",
+		"-o", "PubkeyAuthentication=no", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
+	}
+
+	return append(append([]string{"ssh"}, only...), argv[1:]...)
+}
+
 // List asks the machine for its files. A line that makes no sense is the
 // machine's listing gone wrong, and no listing at all is better than half of
 // one: files it left out would look removed.
 func (t there) List() (map[string]share.Stat, error) {
-	out, err := t.app.Output(ssh.ShareList(t.machine, t.home, t.root))
+	out, err := t.app.Output(riding(ssh.ShareList(t.machine, t.home, t.root)))
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +97,7 @@ func (t there) Read(path string) ([]byte, error) {
 		return nil, fmt.Errorf("%q is not a path in the folder", path)
 	}
 
-	return t.app.Output(ssh.ShareRead(t.machine, t.home, t.root+"/"+path))
+	return t.app.Output(riding(ssh.ShareRead(t.machine, t.home, t.root+"/"+path)))
 }
 
 func (t there) Write(path string, data []byte) error {
@@ -83,7 +105,7 @@ func (t there) Write(path string, data []byte) error {
 		return fmt.Errorf("%q is not a path in the folder", path)
 	}
 
-	return t.app.Push(ssh.Write(t.machine, t.home, t.root+"/"+path), data)
+	return t.app.Push(riding(ssh.Write(t.machine, t.home, t.root+"/"+path)), data)
 }
 
 func (t there) Remove(path string) error {
@@ -91,7 +113,7 @@ func (t there) Remove(path string) error {
 		return fmt.Errorf("%q is not a path in the folder", path)
 	}
 
-	_, err := t.app.Output(ssh.ShareRemove(t.machine, t.home, t.root, path))
+	_, err := t.app.Output(riding(ssh.ShareRemove(t.machine, t.home, t.root, path)))
 
 	return err
 }
@@ -116,15 +138,39 @@ func (a *App) sharer(machine config.Machine) *share.Pair {
 	return pair
 }
 
-// shareEvery is how often the two folders are compared. A look at the machine
-// is a command over ssh: nothing where the connection is shared, a whole new
-// one where it is not, and those are asked less often.
-func (a *App) shareEvery(machine config.Machine) time.Duration {
-	if machine.Multiplex || machine.Type == "lima" {
-		return a.SyncEvery
+// shareLock makes this the one session that keeps the target's folder: two
+// that compared the same folders would only get in each other's way. It
+// returns nothing when another session of this computer has it already.
+func shareLock(target string) (release func()) {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return nil
 	}
 
-	return 5 * a.SyncEvery
+	dir = filepath.Join(dir, "box")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil
+	}
+
+	file, err := os.OpenFile(filepath.Join(dir, "share-"+target+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil
+	}
+
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = file.Close()
+
+		return nil
+	}
+
+	return func() { _ = file.Close() }
+}
+
+// sharedConnection says whether commands to the machine ride a connection
+// that is kept: box's own, or the one Lima keeps. Without one every look at
+// the folder would be a new connection, and the folder is not kept at all.
+func sharedConnection(machine config.Machine) bool {
+	return machine.Multiplex || machine.Type == "lima"
 }
 
 // watchShare repeats the round until ctx ends. It is silent: the terminal

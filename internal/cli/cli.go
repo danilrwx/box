@@ -466,27 +466,29 @@ func (a *App) session(args []string) error {
 		}()
 	}
 
-	if machine.Share != nil {
-		folder := a.sharer(machine)
+	// The folder is kept by one session at a time, and only over the connection
+	// the session opens: the first look comes once that is there.
+	if machine.Share != nil && !sharedConnection(machine) {
+		fmt.Fprintf(a.Stderr, "box: the shared folder needs the connection to %q to be a shared one; it is not kept\n", machine.Name)
+	} else if machine.Share != nil {
+		if release := shareLock(machine.Name); release != nil {
+			defer release()
 
-		// Before the session: a problem can still be said out loud.
-		if err := folder.Round(); err != nil {
-			fmt.Fprintf(a.Stderr, "box: the shared folder: %v\n", err)
+			folder := a.sharer(machine)
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+
+			go func() {
+				defer close(done)
+
+				watchShare(ctx, folder, a.SyncEvery)
+			}()
+
+			defer func() {
+				cancel()
+				<-done
+			}()
 		}
-
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan struct{})
-
-		go func() {
-			defer close(done)
-
-			watchShare(ctx, folder, a.shareEvery(machine))
-		}()
-
-		defer func() {
-			cancel()
-			<-done
-		}()
 	}
 
 	// Secrets are asked for here and held there until this function returns.

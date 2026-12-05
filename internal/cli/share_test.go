@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -133,8 +134,38 @@ func TestTheSharedFolderIsTheSameOnBothSides(t *testing.T) {
 		t.Errorf("said %q", said)
 	}
 
-	// The machine is asked more rarely where each look is a connection of its own.
-	if app.shareEvery(machine) != 5*time.Second || app.shareEvery(config.Machine{Multiplex: true}) != time.Second {
-		t.Error("how often the machine is asked")
+	// What is asked of the machine rides the open connection and never makes one:
+	// a new one would ask for the key, every few seconds.
+	asked := riding([]string{"ssh", "-F", "config", "vm", "true"})
+	if asked[0] != "ssh" || asked[len(asked)-3] != "config" || !slices.Contains(asked, "IdentityAgent=none") || !slices.Contains(asked, "ControlMaster=no") {
+		t.Errorf("asked with %q", asked)
+	}
+
+	// One session of this computer keeps a target's folder, the next leaves it be.
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	first := shareLock("vm")
+	if first == nil || shareLock("vm") != nil {
+		t.Fatal("two sessions keep one folder")
+	}
+
+	if other := shareLock("other"); other == nil {
+		t.Error("another target's folder was taken for this one")
+	} else {
+		other()
+	}
+
+	first()
+
+	if again := shareLock("vm"); again == nil {
+		t.Error("the folder stayed taken after its session ended")
+	} else {
+		again()
+	}
+
+	// Kept only where the connection is: box's own shared one, or Lima's.
+	if sharedConnection(machine) || !sharedConnection(config.Machine{Multiplex: true}) || !sharedConnection(config.Machine{Type: "lima"}) {
+		t.Error("which connections are shared")
 	}
 }
