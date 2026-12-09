@@ -106,7 +106,7 @@ func newWorld(t *testing.T, configuration string) *world {
 	w := &world{answers: map[string]bool{}, env: map[string]string{}}
 	w.app = &cli.App{
 		Exe: "/opt/box",
-		Paste: func(argv []string, _ paste.Clipboard) (func(), error) {
+		Paste: func(argv []string, _ paste.Clipboard, _ func([]byte) bool) (func(), error) {
 			w.events = append(w.events, "images on "+argv[len(argv)-2])
 
 			return func() { w.events = append(w.events, "images off") }, nil

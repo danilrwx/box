@@ -1,6 +1,7 @@
 # The machine's end of the image channel, run by box over ssh for as long as a
 # session is open. A shim writes "ID QUESTION" into a pipe and waits for a file
-# called reply.ID; we carry the question to box and the answer back.
+# called reply.ID; we carry the question to box and the answer back. A copy
+# request carries a file named copy.ID from the Wayland reader back to box.
 # Standard output takes questions to box; standard input brings "SIZE\n" and
 # that many bytes back, and an empty line now and then to say box is alive.
 set -eu
@@ -20,6 +21,10 @@ dir=$(mktemp -d "$run/clip.XXXXXXXXXX")
 
 # The latest session answers; when it goes, the name goes unless someone newer took it.
 cleanup() {
+  if [ -n "${wayland_pid:-}" ]; then
+    kill "$wayland_pid" 2>/dev/null || true
+    wait "$wayland_pid" 2>/dev/null || true
+  fi
   [ "$(readlink "$run/clip" 2>/dev/null)" != "$dir" ] || rm -f "$run/clip"
   rm -rf "$dir"
 }
@@ -27,21 +32,43 @@ trap cleanup EXIT
 
 mkfifo "$dir/req"
 echo $$ > "$dir/pid"
-ln -sfn "$dir" "$run/clip"
 
-# The shims: one script under three names, in the one directory a login shell
+# The clipboard tools go in the one directory a login shell
 # has on its PATH ahead of the system's. A file of the user's own with such a
 # name is left alone.
-cat > "$dir/shim" <<'BOX_SHIM'
+cat > "$dir/wl-paste" <<'BOX_SHIM'
 @SHIM@
 BOX_SHIM
+chmod 700 "$dir/wl-paste"
+if [ "$(uname -s)" = Linux ] && command -v python3 >/dev/null 2>&1; then
+  cat > "$dir/wayland.py" <<'BOX_WAYLAND'
+@WAYLAND@
+BOX_WAYLAND
+  (
+    unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
+    cd "$dir"
+    exec python3 wayland.py "$dir/wl-paste" "$$"
+  ) </dev/null >/dev/null &
+  wayland_pid=$!
+  for ((try=0; try<50; try++)); do
+    [ ! -S "$dir/wayland" ] || break
+    kill -0 "$wayland_pid" 2>/dev/null || break
+    sleep 0.02
+  done
+fi
+
 for name in xclip wl-paste wl-copy; do
   if [ -e "$bin/$name" ] && ! grep -q '^# Put here by box\.' "$bin/$name" 2>/dev/null; then continue; fi
-  cp "$dir/shim" "$bin/.$name.new" && chmod 755 "$bin/.$name.new" && mv "$bin/.$name.new" "$bin/$name"
+  temp=$(mktemp "$bin/.$name.XXXXXXXXXX")
+  if ! cp "$dir/wl-paste" "$temp" || ! chmod 755 "$temp" || ! mv "$temp" "$bin/$name"; then
+    rm -f "$temp"
+    exit 1
+  fi
 done
 
 # Read-write: the pipe then has a reader whether or not a shim is writing.
 exec 3<>"$dir/req"
+ln -sfn "$dir" "$run/clip"
 echo ready
 
 # How long box has been silent is counted in turns of this loop, about two
@@ -52,8 +79,21 @@ quiet=0
 while :; do
   if IFS= read -r -t 2 asked <&3; then
     id=${asked%% *}
+    question=${asked#* }
+    if [ "$question" = copy ]; then
+      case $id in ''|*[!a-zA-Z0-9_]*) continue ;; esac
+      path="$dir/copy.$id"
+      if [ -f "$path" ]; then
+        size=$(wc -c < "$path")
+        printf 'copy %d\n' "$size"
+        cat "$path"
+        rm -f "$path"
+      fi
+      quiet=0
+      continue
+    fi
     case $id in ''|*[!0-9]*) continue ;; esac
-    printf '%s\n' "${asked#* }"
+    printf '%s\n' "$question"
     size=
     while IFS= read -r size; do [ -z "$size" ] || break; done
     [ -n "$size" ] || exit 0

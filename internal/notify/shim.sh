@@ -25,8 +25,10 @@ real() {
   return 127
 }
 
-# A program with a display of its own has someone sitting at this machine.
-if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+# The box clipboard provides no graphical session.
+wayland=${WAYLAND_DISPLAY:-}
+case "$wayland" in "$run/clip/wayland"|"$run"/codex.*/wayland) wayland= ;; esac
+if [ -n "${DISPLAY:-}$wayland" ]; then
   real "$@"
   exit
 fi

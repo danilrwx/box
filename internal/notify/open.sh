@@ -29,9 +29,10 @@ real() {
 # A session of box is open and its end here is alive.
 alive() { [ -p "$run/notify/req" ] && kill -0 "$(cat "$run/notify/pid" 2>/dev/null)" 2>/dev/null; }
 
-# A program with a display of its own has a browser and viewers of its own,
-# this machine's.
-if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || [ $# -ne 1 ] || ! alive; then real "$@"; fi
+# The box clipboard provides no graphical session.
+wayland=${WAYLAND_DISPLAY:-}
+case "$wayland" in "$run/clip/wayland"|"$run"/codex.*/wayland) wayland= ;; esac
+if [ -n "${DISPLAY:-}$wayland" ] || [ $# -ne 1 ] || ! alive; then real "$@"; fi
 
 # One line, short enough to go down a pipe in one piece.
 case $1 in

@@ -39,7 +39,7 @@ func TestTheImageChannelIsStartedAgain(t *testing.T) {
 	}
 
 	// An end that comes up, says it is ready, and is gone at once.
-	release, err := pasteChannel([]string{"sh", "-c", `echo start >> "$0"; echo ready`, starts}, blank{})
+	release, err := pasteChannel([]string{"sh", "-c", `echo start >> "$0"; echo ready`, starts}, blank{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestTheImageChannelIsStartedAgain(t *testing.T) {
 
 // An end that cannot start at all is said so, once, when the session opens.
 func TestAnImageChannelThatCannotStart(t *testing.T) {
-	_, err := pasteChannel([]string{"sh", "-c", `echo "no bash here" >&2; exit 1`}, blank{})
+	_, err := pasteChannel([]string{"sh", "-c", `echo "no bash here" >&2; exit 1`}, blank{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "no bash here") {
 		t.Errorf("pasteChannel = %v", err)
 	}

@@ -15,25 +15,30 @@
 // Package paste brings an image from this computer's clipboard to a program on
 // the machine that asks for one: Ctrl+V with a screenshot in a coding agent.
 //
-// Such a program runs xclip or wl-paste. box puts scripts under those names (and
-// under wl-copy, for copying the other way) on
-// the machine (Server), and they ask box over a connection of their own. Only
-// images are given, and only when asked for: the text on this clipboard never
-// travels, or a machine could read a copied password.
+// Programs can use the xclip and wl-paste scripts installed by Server or the
+// private Wayland socket on Linux. Both paths use the same connection
+// to request images from box. The Wayland socket can also send copied text
+// back to the client.
 package paste
 
 import (
 	"bufio"
 	_ "embed"
+	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 //go:embed shim.sh
 var shim string
+
+//go:embed wayland.py
+var wayland string
 
 //go:embed server.sh
 var server string
@@ -49,6 +54,7 @@ const Bin = ".local/bin"
 // up when box has been silent for idle.
 func Server(idle time.Duration) string {
 	script := strings.Replace(server, "@SHIM@", strings.TrimRight(shim, "\n"), 1)
+	script = strings.Replace(script, "@WAYLAND@", strings.TrimRight(wayland, "\n"), 1)
 
 	return strings.Replace(script, "@IDLE@", fmt.Sprint(int(idle.Seconds())), 1)
 }
@@ -59,10 +65,13 @@ type Clipboard interface {
 	Image() []byte
 }
 
-// Serve answers the machine's questions until its end closes. in carries the
-// questions, one per line; out takes "SIZE\n" and the bytes, and an empty line
-// every beat while nothing is asked.
-func Serve(in io.Reader, out io.Writer, clipboard Clipboard, beat time.Duration) error {
+// Keep this in sync with MAX_COPY_BYTES in wayland.py.
+const maxCopyBytes = 8 << 20
+
+// Serve answers the machine's requests until its end closes. Copy requests
+// carry bytes after the header. Image requests receive "SIZE\n" and the image
+// bytes. Empty lines from box keep the machine's end alive.
+func Serve(in io.Reader, out io.Writer, clipboard Clipboard, copyText func([]byte) bool, beat time.Duration) error {
 	var mu sync.Mutex // an answer and a heartbeat must not interleave
 
 	done := make(chan struct{})
@@ -88,20 +97,46 @@ func Serve(in io.Reader, out io.Writer, clipboard Clipboard, beat time.Duration)
 		}
 	}()
 
-	questions := bufio.NewScanner(in)
-	for questions.Scan() {
-		answer := answer(questions.Text(), clipboard)
+	questions := bufio.NewReader(in)
+	for {
+		line, err := questions.ReadSlice('\n')
+		if errors.Is(err, io.EOF) && len(line) == 0 {
+			return nil
+		}
+
+		if err != nil {
+			return err
+		}
+
+		question := strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r")
+		if length, ok := strings.CutPrefix(question, "copy "); ok {
+			size, err := strconv.Atoi(length)
+			if err != nil || size < 0 || size > maxCopyBytes {
+				return errors.New("invalid clipboard payload size")
+			}
+
+			data := make([]byte, size)
+			if _, err := io.ReadFull(questions, data); err != nil {
+				return err
+			}
+
+			if copyText != nil && utf8.Valid(data) {
+				copyText(data)
+			}
+
+			continue
+		}
+
+		answer := answer(question, clipboard)
 
 		mu.Lock()
-		_, err := fmt.Fprintf(out, "%d\n%s", len(answer), answer)
+		_, err = fmt.Fprintf(out, "%d\n%s", len(answer), answer)
 		mu.Unlock()
 
 		if err != nil {
 			return err
 		}
 	}
-
-	return questions.Err()
 }
 
 // answer is what a shim gets: the types on offer, or the image itself. Nothing

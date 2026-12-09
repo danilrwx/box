@@ -75,7 +75,7 @@ type App struct {
 	Reach func(check, open []string) error
 	// Paste runs the machine's end of the image channel with the command argv
 	// and answers it from images until release is called.
-	Paste func(argv []string, images paste.Clipboard) (release func(), err error)
+	Paste func(argv []string, images paste.Clipboard, copyText func([]byte) bool) (release func(), err error)
 	// Images reads the image on this computer's clipboard; nil when it cannot.
 	Images paste.Clipboard
 	// Notify runs the machine's end of the channel home with the command argv
@@ -549,9 +549,14 @@ func (a *App) session(args []string) error {
 
 	// Images from this clipboard, for as long as the session lasts. Not being
 	// able to is no reason not to open it.
+	copyText := a.copier()
+	clipboardReady := false
+
 	if machine.Images && a.Images != nil {
 		argv := ssh.Riding(ssh.Paste(machine, a.Getenv("HOME"), paste.Server(secretIdle)))
-		if release, err := a.Paste(argv, a.Images); err == nil {
+		if release, err := a.Paste(argv, a.Images, copyText); err == nil {
+			clipboardReady = true
+
 			defer release()
 		} else {
 			a.beside(machine, "images from the clipboard", err)
@@ -605,7 +610,7 @@ func (a *App) session(args []string) error {
 		}
 	}
 
-	a.code, err = a.Attach(ssh.Attach(machine, a.Getenv("HOME"), session), a.copier())
+	a.code, err = a.Attach(ssh.Attach(machine, a.Getenv("HOME"), session, clipboardReady), copyText)
 
 	return err
 }

@@ -15,6 +15,7 @@
 package ssh_test
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +26,52 @@ import (
 	"github.com/danilrwx/box/internal/config"
 	"github.com/danilrwx/box/internal/ssh"
 )
+
+func TestClipboardSession(t *testing.T) {
+	run := t.TempDir()
+
+	dir := filepath.Join(run, "box", "clip")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	socket := filepath.Join(dir, "wayland")
+
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = listener.Close() }()
+
+	machine := config.Machine{
+		Destination: "server",
+		Multiplexer: config.Custom,
+		Attach:      `printf '%s\n' "$XDG_SESSION_TYPE" "${WAYLAND_DISPLAY:-}"`,
+	}
+
+	for _, test := range []struct {
+		name    string
+		enabled bool
+		display string
+		want    string
+	}{
+		{"headless", true, "", "wayland\n" + socket + "\n"},
+		{"desktop", true, ":1", "tty\n\n"},
+		{"clipboard disabled", false, "", "tty\n\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			argv := ssh.Attach(machine, "/home/d", "work", test.enabled)
+			cmd := exec.Command("sh", "-c", argv[len(argv)-1])
+			cmd.Env = []string{"XDG_RUNTIME_DIR=" + run, "XDG_SESSION_TYPE=tty", "DISPLAY=" + test.display}
+
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != test.want {
+				t.Fatalf("session reported %q, %v; want %q", out, err, test.want)
+			}
+		})
+	}
+}
 
 func TestAttach(t *testing.T) {
 	tests := []struct {
@@ -58,7 +105,7 @@ func TestAttach(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ssh.Attach(tt.machine, "/home/d", tt.session); !reflect.DeepEqual(got, tt.want) {
+			if got := ssh.Attach(tt.machine, "/home/d", tt.session, false); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("\n got %q\nwant %q", got, tt.want)
 			}
 		})
@@ -195,7 +242,7 @@ func TestInstallPutsAProgram(t *testing.T) {
 }
 
 func TestShellInADirectory(t *testing.T) {
-	got := ssh.Attach(config.Machine{Destination: "server", Multiplexer: config.None, Dir: "~/w"}, "/home/d", "")
+	got := ssh.Attach(config.Machine{Destination: "server", Multiplexer: config.None, Dir: "~/w"}, "/home/d", "", false)
 
 	want := []string{"ssh", "-t", "server", `cd "$HOME"/'w'; exec "${SHELL:-sh}" -l`}
 	if !reflect.DeepEqual(got, want) {

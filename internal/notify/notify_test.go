@@ -273,7 +273,7 @@ func TestAMachineThatCanSayItItselfDoes(t *testing.T) {
 	screen, _ := m.session(time.Minute)
 
 	m.send([]string{"WAYLAND_DISPLAY=wayland-0"}, "for the one at the desk")
-	m.send(nil, "for the one who came from afar")
+	m.send([]string{"WAYLAND_DISPLAY=" + filepath.Join(m.run, "box", "clip", "wayland")}, "for the one who came from afar")
 
 	if got := screen.wait(t, 1); len(got) != 1 || got[0].Title != "for the one who came from afar" {
 		t.Errorf("shown %+v", got)
@@ -430,7 +430,8 @@ func TestAWebAddressIsOpenedOnThisComputer(t *testing.T) {
 	m := newMachine(t)
 	screen, end := m.session(time.Minute)
 
-	if code := m.call(nil, "xdg-open", "https://example.org/a?b=1&c=2"); code != 0 {
+	clipboard := "WAYLAND_DISPLAY=" + filepath.Join(m.run, "box", "clip", "wayland")
+	if code := m.call([]string{clipboard}, "xdg-open", "https://example.org/a?b=1&c=2"); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
 
@@ -445,6 +446,9 @@ func TestAWebAddressIsOpenedOnThisComputer(t *testing.T) {
 		"a file":         func() int { return m.call(nil, "xdg-open", "/etc/passwd") },
 		"another scheme": func() int { return m.call(nil, "xdg-open", "file:///etc/passwd") },
 		"a display":      func() int { return m.call([]string{"DISPLAY=:0"}, "xdg-open", "https://example.org/") },
+		"a Wayland display": func() int {
+			return m.call([]string{"WAYLAND_DISPLAY=wayland-0"}, "xdg-open", "https://example.org/")
+		},
 	} {
 		if code := call(); code != 3 {
 			t.Errorf("%s: exit %d", name, code)

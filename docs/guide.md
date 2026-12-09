@@ -294,11 +294,10 @@ Under those names are the scripts box puts on the machine for
 
 ## Screenshots
 
-Take a screenshot on your computer and press Ctrl+V in a coding agent on the
-machine: the image is there. A program on a remote machine looks for an image
-with `xclip` or `wl-paste`, finds no clipboard and gives up. box puts scripts
-under those names, and under `wl-copy`, into `~/.local/bin` on the machine, and while a session
-is open they ask your computer instead.
+Take a screenshot on your computer and press Ctrl+V in a coding agent that
+uses `xclip` or `wl-paste` to read images. box puts scripts under those names,
+and under `wl-copy`, into `~/.local/bin` on the machine. While a session is open
+they ask your computer for the image.
 
 - **Only images, only when asked.** The text on your clipboard is never given
   to the machine, whatever it asks for: it may be a password.
@@ -308,12 +307,19 @@ is open they ask your computer instead.
   display there (`DISPLAY` or `WAYLAND_DISPLAY`) always gets the real tools,
   session or not. Only what runs without one, which is what you
   start over SSH, is answered from your computer.
-- `images: false` in a target keeps box from putting anything there.
+- Use `images: false` to disable the clipboard channel for a target.
 
 The machine needs `bash` 4 or newer (any Linux has it; the bash 3 of macOS is
 too old), and `~/.local/bin` on the PATH, where Debian and Ubuntu put it once
 the directory exists. A pane opened before that
 directory existed has to be opened again.
+
+On a headless Linux machine with Python 3, box provides a private Wayland
+clipboard and advertises it in the SSH session. Codex can read PNG through
+Wayland, and agents such as Qwen Code and Gemini CLI select `wl-paste` based
+on the session environment. Text copied through the Wayland clipboard goes
+back to your computer. Launch an agent from a new shell or tmux pane after
+connecting with box. An existing graphical display takes precedence.
 
 ## Notifications
 

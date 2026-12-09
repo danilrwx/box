@@ -69,23 +69,32 @@ func command(m config.Machine, home string, terminal bool, line string) []string
 
 // Attach is the command line for an interactive session called session; the
 // name is empty where the machine's sessions have none.
-func Attach(m config.Machine, home, session string) []string {
-	return command(m, home, true, SessionCommand(m, session))
+func Attach(m config.Machine, home, session string, clipboard bool) []string {
+	return command(m, home, true, sessionCommand(m, session, clipboard))
 }
 
 // SessionCommand is the line the machine's shell runs to open the session: the
 // multiplexer attaching to it or creating it, or a login shell. Empty when ssh's
 // own login shell is all that is wanted.
 func SessionCommand(m config.Machine, session string) string {
+	return sessionCommand(m, session, false)
+}
+
+func sessionCommand(m config.Machine, session string, clipboard bool) string {
 	const login = `exec "${SHELL:-sh}" -l`
 
 	name := shell.Quote(session)
 
 	var line string
 
+	tmux := "exec tmux new-session -A -s " + name
+	if clipboard {
+		tmux = "box_tmux " + name
+	}
+
 	switch m.Multiplexer {
 	case "tmux":
-		line = "exec tmux new-session -A -s " + name
+		line = tmux
 	case "zellij":
 		line = "exec zellij attach --create " + name
 	case "herdr":
@@ -93,14 +102,14 @@ func SessionCommand(m config.Machine, session string) string {
 	case config.Custom:
 		line = strings.ReplaceAll(m.Attach, "{session}", name)
 	case config.None:
-		if m.Dir == "" {
+		if m.Dir == "" && !clipboard {
 			return ""
 		}
 
 		line = login
 	default:
 		// Not everyone has tmux, and nobody should need it to get in.
-		line = "if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s " + name + "; else " + login + "; fi"
+		line = "if command -v tmux >/dev/null 2>&1; then " + tmux + "; else " + login + "; fi"
 	}
 
 	if m.Dir != "" {
@@ -108,8 +117,41 @@ func SessionCommand(m config.Machine, session string) string {
 		line = "cd " + shell.QuoteHome(m.Dir) + "; " + line
 	}
 
+	if clipboard {
+		line = clipboardSession + line
+	}
+
 	return line
 }
+
+// Set the session environment before the shell starts. A tmux server also keeps
+// an environment for each session, which it uses when creating future panes.
+const clipboardSession = `box_clipboard=
+if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}${WAYLAND_SOCKET:-}" ]; then
+  box_socket=${XDG_RUNTIME_DIR:-/dev/shm}/box/clip/wayland
+  if [ -S "$box_socket" ]; then
+    box_clipboard=$box_socket
+    export WAYLAND_DISPLAY="$box_socket" XDG_SESSION_TYPE=wayland
+  fi
+fi
+box_tmux() {
+  if [ -n "$box_clipboard" ]; then
+    if tmux has-session -t "=$1" 2>/dev/null; then
+      case "$(tmux show-environment -t "=$1" WAYLAND_DISPLAY 2>/dev/null)" in
+        WAYLAND_DISPLAY=?*) ;;
+        *)
+          case "$(tmux show-environment -t "=$1" DISPLAY 2>/dev/null)" in
+            DISPLAY=?*) ;;
+            *) tmux set-environment -t "=$1" WAYLAND_DISPLAY "$box_clipboard" \; set-environment -t "=$1" XDG_SESSION_TYPE wayland ;;
+          esac ;;
+      esac
+    else
+      exec tmux new-session -A -s "$1" -e "WAYLAND_DISPLAY=$box_clipboard" -e XDG_SESSION_TYPE=wayland
+    fi
+  fi
+  exec tmux new-session -A -s "$1"
+}
+`
 
 // Write is the command line that replaces the file at rel, a path under the
 // home on the machine, with what it reads on its standard input. The file is

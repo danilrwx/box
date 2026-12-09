@@ -74,9 +74,9 @@ func (c *channel) close() {
 
 // pasteChannel starts the machine's end of the image channel and answers it
 // from images. The returned function ends it for good.
-func pasteChannel(argv []string, images paste.Clipboard) (func(), error) {
+func pasteChannel(argv []string, images paste.Clipboard, copyText func([]byte) bool) (func(), error) {
 	return keepChannel(argv, func(c *channel) {
-		_ = paste.Serve(c.questions, c.stdin, images, secretIdle/3)
+		_ = paste.Serve(c.questions, c.stdin, images, copyText, secretIdle/3)
 	})
 }
 

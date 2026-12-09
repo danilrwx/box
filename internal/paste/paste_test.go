@@ -17,13 +17,17 @@ package paste_test
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -59,6 +63,7 @@ type machine struct {
 	t         *testing.T
 	home, run string
 	clipboard *clipboard
+	copied    chan []byte
 	hangUp    func()
 	gone      chan struct{}
 }
@@ -66,9 +71,18 @@ type machine struct {
 func start(t *testing.T, idle, beat time.Duration) *machine {
 	t.Helper()
 
+	return startOnRuntime(t, idle, beat, t.TempDir())
+}
+
+func startOnRuntime(t *testing.T, idle, beat time.Duration, run string) *machine {
+	t.Helper()
+
 	needBash(t)
 
-	m := &machine{t: t, home: t.TempDir(), run: t.TempDir(), clipboard: &clipboard{}, gone: make(chan struct{})}
+	m := &machine{
+		t: t, home: t.TempDir(), run: run, clipboard: &clipboard{},
+		copied: make(chan []byte, 1), gone: make(chan struct{}),
+	}
 
 	// What the machine's end complains of is kept and shown when a test fails.
 	// It runs as it does for real, untraced: tracing slowed it enough to hide a
@@ -116,7 +130,10 @@ func start(t *testing.T, idle, beat time.Duration) *machine {
 	}
 
 	go func() {
-		_ = paste.Serve(questions, stdin, m.clipboard, beat)
+		_ = paste.Serve(questions, stdin, m.clipboard, func(data []byte) bool {
+			m.copied <- data
+			return true
+		}, beat)
 		_ = cmd.Wait()
 
 		close(m.gone)
@@ -189,6 +206,170 @@ func TestAnImageReachesTheProgramThatAsks(t *testing.T) {
 			t.Fatalf("%s returned %d bytes of %d, %v", tool[0], len(got), len(image), err)
 		}
 	}
+}
+
+func TestWaylandTransfersImagesInAndTextOut(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the Wayland clipboard is served on Linux")
+	}
+
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("the Wayland clipboard requires Python 3")
+	}
+
+	m := start(t, 30*time.Second, time.Hour)
+	m.clipboard.set(image)
+
+	words := func(values ...uint32) []byte {
+		data := make([]byte, 0, len(values)*4)
+		for _, value := range values {
+			data = binary.NativeEndian.AppendUint32(data, value)
+		}
+
+		return data
+	}
+	wireString := func(value string) []byte {
+		size := len(value) + 1
+		padding := (4 - size%4) % 4
+
+		return append(append(words(uint32(size)), value...), make([]byte, 1+padding)...)
+	}
+	send := func(conn *net.UnixConn, object, opcode uint32, body, fd []byte) {
+		t.Helper()
+
+		header := uint32(8+len(body))<<16 | opcode
+		if _, _, err := conn.WriteMsgUnix(append(words(object, header), body...), fd, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	socket := filepath.Join(m.run, "box", "clip", "wayland")
+	checkImage := func(want []byte) {
+		t.Helper()
+
+		conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: socket, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		defer func() { _ = conn.Close() }()
+
+		send(conn, 1, 1, words(2), nil) // wl_display.get_registry
+		send(conn, 2, 0, append(append(words(1), wireString("wl_seat")...), words(2, 3)...), nil)
+		send(conn, 2, 0, append(append(words(2), wireString("ext_data_control_manager_v1")...), words(1, 4)...), nil)
+		send(conn, 4, 1, words(5, 3), nil) // ext_data_control_manager_v1.get_data_device
+
+		read, write, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = read.Close() }()
+		defer func() { _ = write.Close() }()
+
+		if err := read.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+
+		send(conn, 0xff000000, 0, wireString("image/png"), syscall.UnixRights(int(write.Fd())))
+		_ = write.Close()
+
+		got, err := io.ReadAll(read)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("Wayland offer gave %d of %d PNG bytes, %v", len(got), len(want), err)
+		}
+	}
+
+	checkImage(image)
+
+	func() {
+		conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: socket, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+
+		if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+
+		send(conn, 1, 1, words(2), nil)
+		send(conn, 2, 0, append(append(words(1), wireString("wl_seat")...), words(2, 3)...), nil)
+		send(conn, 2, 0, append(append(words(2), wireString("ext_data_control_manager_v1")...), words(1, 4)...), nil)
+		send(conn, 4, 1, words(5, 3), nil) // get_data_device
+		send(conn, 4, 0, words(6), nil)    // create_data_source
+		send(conn, 6, 0, wireString("text/plain;charset=utf-8"), nil)
+		send(conn, 5, 0, words(6), nil) // set_selection
+
+		want := strings.Repeat("строка\n", 6000)
+
+		var events bytes.Buffer
+
+		for {
+			data := make([]byte, 4096)
+			control := make([]byte, syscall.CmsgSpace(4))
+
+			n, count, _, _, err := conn.ReadMsgUnix(data, control)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			events.Write(data[:n])
+
+			if count == 0 {
+				continue
+			}
+
+			messages, err := syscall.ParseSocketControlMessage(control[:count])
+			if err != nil || len(messages) != 1 {
+				t.Fatalf("copy descriptor message: %v, %v", messages, err)
+			}
+
+			fds, err := syscall.ParseUnixRights(&messages[0])
+			if err != nil || len(fds) != 1 {
+				t.Fatalf("copy descriptor: %v, %v", fds, err)
+			}
+
+			pipe := os.NewFile(uintptr(fds[0]), "Wayland copy")
+			_, writeErr := io.WriteString(pipe, want)
+			_ = pipe.Close()
+
+			if writeErr != nil {
+				t.Fatal(writeErr)
+			}
+
+			break
+		}
+
+		cancelled := words(6, 8<<16|1)
+		for !bytes.Contains(events.Bytes(), cancelled) {
+			buf := make([]byte, 256)
+
+			n, err := conn.Read(buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			events.Write(buf[:n])
+		}
+
+		select {
+		case text := <-m.copied:
+			if string(text) != want {
+				t.Fatalf("Wayland forwarded %d of %d bytes", len(text), len(want))
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the copied text did not reach box")
+		}
+	}()
+
+	m.hangUp()
+	<-m.gone
+	reconnected := startOnRuntime(t, 30*time.Second, time.Hour, m.run)
+
+	nextImage := append(bytes.Clone(image), []byte("new clipboard")...)
+	reconnected.clipboard.set(nextImage)
+
+	checkImage(nextImage)
 }
 
 // The clipboard may hold a password. Whatever is asked, text does not leave.
@@ -435,7 +616,7 @@ func TestServeAnswersOnlyWhatItKnows(t *testing.T) {
 	var out bytes.Buffer
 
 	questions := strings.NewReader("types\nget image/png\nget text/plain\nget image/jpeg\nrm -rf /\n")
-	if err := paste.Serve(questions, &out, &clipboard{image: []byte("PNG")}, time.Hour); err != nil {
+	if err := paste.Serve(questions, &out, &clipboard{image: []byte("PNG")}, nil, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 

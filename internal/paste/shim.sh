@@ -79,7 +79,13 @@ parse "$@"
 
 # A program with a display of its own has a clipboard of its own, this
 # machine's: someone is sitting at it, and box does not come between them.
-seated() { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }
+seated() {
+  [ -z "${DISPLAY:-}" ] || return 0
+  case ${WAYLAND_DISPLAY:-} in
+    ""|"$run/wayland"|"${run%/clip}"/codex.*/wayland) return 1 ;;
+    *) return 0 ;;
+  esac
+}
 
 if seated || ! alive; then real "$@"; fi
 
