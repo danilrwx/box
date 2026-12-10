@@ -52,7 +52,7 @@ func TestTheSharedFolderIsTheSameOnBothSides(t *testing.T) {
 
 	app := &App{
 		Getenv: func(key string) string { return map[string]string{"HOME": here}[key] },
-		Output: func(argv []string) ([]byte, error) { return there(argv, nil) },
+		Output: func(argv []string, _ int) ([]byte, error) { return there(argv, nil) },
 		Push: func(argv []string, content []byte) error {
 			_, err := there(argv, content)
 
@@ -62,7 +62,7 @@ func TestTheSharedFolderIsTheSameOnBothSides(t *testing.T) {
 		SyncEvery: time.Second,
 	}
 
-	machine := config.Machine{Name: "vm", Destination: "vm", Share: &config.SyncFile{Here: "exchange", There: "from the host/exchange"}}
+	machine := config.Machine{Name: "vm", Destination: "vm", Notifications: true, Share: &config.SyncFile{Here: "exchange", There: "from the host/exchange"}}
 	pair := app.sharer(machine)
 
 	mine := filepath.Join(here, "exchange")
@@ -167,11 +167,6 @@ func TestTheSharedFolderIsTheSameOnBothSides(t *testing.T) {
 	} else {
 		again()
 	}
-
-	// Kept only where the connection is: box's own shared one, or Lima's.
-	if sharedConnection(machine) || !sharedConnection(config.Machine{Multiplex: true}) || !sharedConnection(config.Machine{Type: "lima"}) {
-		t.Error("which connections are shared")
-	}
 }
 
 // A round that fails is asked for less and less often, and one that works
@@ -219,5 +214,16 @@ func TestAFailingRoundIsTriedLessOften(t *testing.T) {
 
 	if len(times) < 10 {
 		t.Errorf("%d rounds once it worked again", len(times))
+	}
+}
+
+func TestCommandOutputEnforcesItsLimit(t *testing.T) {
+	cmd := []string{"sh", "-c", "printf 12345"}
+	if got, err := output(cmd, 5); err != nil || string(got) != "12345" {
+		t.Fatalf("output returned %q, %v", got, err)
+	}
+
+	if _, err := output(cmd, 4); err == nil {
+		t.Fatal("accepted output above the byte limit")
 	}
 }

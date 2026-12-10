@@ -16,11 +16,14 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"html"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/danilrwx/box/internal/notify"
@@ -70,13 +73,10 @@ func browser(goos string, lookPath func(string) (string, error)) func(string) {
 // at it, and gone the day after.
 const opened = 24 * time.Hour
 
-// viewer keeps a media file the machine sent, private to the user and under a
-// name the machine did not choose the place of, and opens it with what this
-// computer shows such files with. It is nil where there is nothing to open
-// with, or nowhere to keep it.
-func viewer(goos string, lookPath func(string) (string, error), cacheDir func() (string, error)) func(string, io.Reader) {
+// mediaReceiver saves incoming files and tells the user where to find them.
+func mediaReceiver(cacheDir func() (string, error), stderr io.Writer) func(string, io.Reader) {
 	cache, err := cacheDir()
-	if err != nil || opening(goos, lookPath, "") == nil {
+	if err != nil {
 		return nil
 	}
 
@@ -85,17 +85,18 @@ func viewer(goos string, lookPath func(string) (string, error), cacheDir func() 
 	return func(name string, content io.Reader) {
 		path, err := keepFile(dir, name, content, time.Now())
 		if err != nil {
+			fmt.Fprintf(stderr, "box: could not save %q: %v\r\n", name, err)
 			return
 		}
 
-		argv := opening(goos, lookPath, path)
-
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-
-		_ = exec.CommandContext(ctx, argv[0], argv[1:]...).Run()
+		fmt.Fprintf(stderr, "box: saved %q\r\n", path)
 	}
 }
+
+const (
+	maxMediaCache = 128 << 20
+	maxMediaFiles = 128
+)
 
 // keepFile writes content as name in a directory of its own under dir, and
 // removes what was kept there more than a day ago.
@@ -104,12 +105,64 @@ func keepFile(dir, name string, content io.Reader, now time.Time) (string, error
 		return "", err
 	}
 
-	if old, err := os.ReadDir(dir); err == nil {
-		for _, entry := range old {
-			if info, err := entry.Info(); err == nil && now.Sub(info.ModTime()) > opened {
-				_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
-			}
+	lock, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close() //nolint:errcheck // closing releases the cache lock
+
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return "", fmt.Errorf("the file cache is busy: %w", err)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+
+	var (
+		used  int64
+		count int
+	)
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
 		}
+
+		info, err := entry.Info()
+		if err != nil {
+			return "", err
+		}
+
+		path := filepath.Join(dir, entry.Name())
+		if now.Sub(info.ModTime()) > opened {
+			if err := os.RemoveAll(path); err != nil {
+				return "", err
+			}
+
+			continue
+		}
+
+		files, err := os.ReadDir(path)
+		if err != nil {
+			return "", err
+		}
+
+		for _, file := range files {
+			info, err := file.Info()
+			if err != nil {
+				return "", err
+			}
+
+			used += info.Size()
+			count++
+		}
+	}
+
+	remaining := min(int64(notify.MaxFile), maxMediaCache-used)
+	if remaining <= 0 || count >= maxMediaFiles {
+		return "", errors.New("the file cache is full")
 	}
 
 	own, err := os.MkdirTemp(dir, "*")
@@ -121,17 +174,26 @@ func keepFile(dir, name string, content io.Reader, now time.Time) (string, error
 
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
+		_ = os.Remove(own)
 		return "", err
 	}
 
-	if _, err := io.Copy(file, content); err != nil {
-		_ = file.Close()
+	size, copyErr := io.Copy(file, io.LimitReader(content, remaining))
+	if copyErr == nil && size == remaining {
+		extra, err := io.CopyN(io.Discard, content, 1)
+		if extra != 0 {
+			copyErr = errors.New("the file exceeds the remaining cache quota")
+		} else if !errors.Is(err, io.EOF) {
+			copyErr = err
+		}
+	}
+
+	if err := errors.Join(copyErr, file.Close()); err != nil {
 		_ = os.RemoveAll(own)
-
 		return "", err
 	}
 
-	return path, file.Close()
+	return path, nil
 }
 
 // macOS shows what a script asks it to. The text comes as arguments and never
@@ -152,14 +214,13 @@ func notification(goos string, lookPath func(string) (string, error), target str
 
 	switch goos {
 	case "darwin":
-		// notify-send takes markup in the body, and its callers escape for it.
-		return []string{"osascript", "-e", appleScript, from, notice.Title, html.UnescapeString(notice.Body)}
+		return []string{"osascript", "-e", appleScript, from, notice.Title, notice.Body}
 	default:
 		if _, err := lookPath("notify-send"); err != nil {
 			return nil
 		}
 
-		return []string{"notify-send", "--app-name=box", "--urgency=" + notice.Urgency, "--", from + ": " + notice.Title, notice.Body}
+		return []string{"notify-send", "--app-name=box", "--urgency=" + notice.Urgency, "--", from + ": " + html.EscapeString(notice.Title), html.EscapeString(notice.Body)}
 	}
 }
 

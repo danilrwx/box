@@ -18,6 +18,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"time"
@@ -32,7 +33,16 @@ var pasteRetry = 3 * time.Second
 type channel struct {
 	cmd       *exec.Cmd
 	stdin     io.WriteCloser
-	questions *bufio.Reader
+	questions *channelReader
+}
+
+type channelReader struct {
+	*bufio.Reader
+	stream interface{ SetReadDeadline(time.Time) error }
+}
+
+func (r *channelReader) SetReadDeadline(deadline time.Time) error {
+	return r.stream.SetReadDeadline(deadline)
 }
 
 func startChannel(argv []string) (*channel, error) {
@@ -50,24 +60,47 @@ func startChannel(argv []string) (*channel, error) {
 
 	var complaint bytes.Buffer
 
-	cmd.Stderr = &complaint
+	cmd.Stderr = diagnosticWriter(&complaint)
+	cmd.WaitDelay = time.Second
 
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 
-	questions := bufio.NewReader(stdout)
-	if line, _ := questions.ReadString('\n'); line != "ready\n" {
+	stream, ok := stdout.(interface{ SetReadDeadline(time.Time) error })
+	if !ok {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+
+		return nil, errors.New("cannot set a deadline on the channel")
+	}
+
+	questions := &channelReader{Reader: bufio.NewReader(stdout), stream: stream}
+	if err := questions.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+
+		return nil, err
+	}
+
+	line, err := questions.ReadSlice('\n')
+
+	clearErr := questions.SetReadDeadline(time.Time{})
+	if err != nil || clearErr != nil || !bytes.Equal(line, []byte("ready\n")) {
+		_ = cmd.Process.Kill()
 		_ = stdin.Close()
 		_ = cmd.Wait()
 
-		return nil, errors.New(firstLine(complaint.String(), "the machine did not start its end"))
+		return nil, fmt.Errorf("%q", firstLine(complaint.String(), "the machine did not start its end"))
 	}
 
 	return &channel{cmd: cmd, stdin: stdin, questions: questions}, nil
 }
 
 func (c *channel) close() {
+	timer := time.AfterFunc(5*time.Second, func() { _ = c.cmd.Process.Kill() })
+	defer timer.Stop()
+
 	_ = c.stdin.Close()
 	_ = c.cmd.Wait()
 }

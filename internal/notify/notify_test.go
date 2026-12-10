@@ -125,7 +125,7 @@ func (m *machine) env(more ...string) []string {
 func (m *machine) session(idle time.Duration) (*shown, func()) {
 	m.t.Helper()
 
-	cmd := exec.Command("bash", "-c", notify.Server(idle, true, true))
+	cmd := exec.Command("bash", "-c", notify.Server(idle, true, true, true))
 	cmd.Env = m.env()
 	cmd.Stderr = os.Stderr
 
@@ -307,7 +307,7 @@ func TestAnotherNotifySendOfTheUsersOwnIsLeftAlone(t *testing.T) {
 func TestTheChannelEndsWhenBoxIsSilent(t *testing.T) {
 	m := newMachine(t)
 
-	cmd := exec.Command("bash", "-c", notify.Server(2*time.Second, true, false))
+	cmd := exec.Command("bash", "-c", notify.Server(2*time.Second, true, false, false))
 	cmd.Env = m.env()
 
 	// A pipe nobody writes to: box is there and silent.
@@ -493,7 +493,7 @@ func TestOnlyWebAddressesAndNotAFlood(t *testing.T) {
 func TestOnlyTheScriptsOfTheSessionArePutThere(t *testing.T) {
 	m := newMachine(t)
 
-	cmd := exec.Command("bash", "-c", notify.Server(time.Minute, true, false))
+	cmd := exec.Command("bash", "-c", notify.Server(time.Minute, true, false, false))
 	cmd.Env = m.env()
 
 	stdin, err := cmd.StdinPipe()
@@ -532,7 +532,7 @@ func TestAPictureIsSentHomeAndWhatComesAfterStillArrives(t *testing.T) {
 
 	// Every byte, the zero and the line feeds included, and a name with a space.
 	picture := filepath.Join(m.home, "My Photo.JPG")
-	if err := os.WriteFile(picture, bytes.Repeat([]byte("pixel\n\x00"), 300000), 0o600); err != nil {
+	if err := os.WriteFile(picture, append([]byte("\xff\xd8\xff"), bytes.Repeat([]byte("pixel\n\x00"), 300000)...), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -553,7 +553,7 @@ func TestAPictureIsSentHomeAndWhatComesAfterStillArrives(t *testing.T) {
 	m.send(nil, "after the picture")
 
 	want := []notify.Notice{
-		{App: "viewer", Title: "My Photo.jpg", Body: "2100000"},
+		{App: "viewer", Title: "My Photo.jpg", Body: "2100003"},
 		{Urgency: "normal", Title: "after the picture"},
 	}
 	if got := screen.wait(t, 2); !reflect.DeepEqual(got, want) {
@@ -564,14 +564,14 @@ func TestAPictureIsSentHomeAndWhatComesAfterStillArrives(t *testing.T) {
 // The machine's end is not taken at its word: a file of a kind that is not
 // opened is read past and left, and one that says no size ends the channel.
 func TestOnlyMediaIsOpenedWhateverTheMachineSends(t *testing.T) {
-	stream := "file 5 run.command\n12345" + "file 3 ../../.ssh/x.png\nabc" + "file 2 page.html\n<>" + "say normal\t\tstill here\t\n"
+	stream := "file 5 run.command\n12345" + "file 8 ../../.ssh/x.png\n\x89PNG\r\n\x1a\n" + "file 2 page.html\n<>" + "say normal\t\tstill here\t\n"
 
 	screen := &shown{}
 	if err := notify.Serve(strings.NewReader(stream), io.Discard, notify.Home{Show: screen.show, File: screen.file}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
-	want := []notify.Notice{{App: "viewer", Title: "_.._.ssh_x.png", Body: "3"}, {Urgency: "normal", Title: "still here"}}
+	want := []notify.Notice{{App: "viewer", Title: "_.._.ssh_x.png", Body: "8"}, {Urgency: "normal", Title: "still here"}}
 	if got := screen.all(); !reflect.DeepEqual(got, want) {
 		t.Errorf("shown %+v", got)
 	}
@@ -592,5 +592,25 @@ func TestOnlyMediaIsOpenedWhateverTheMachineSends(t *testing.T) {
 		if got, ok := notify.MediaName(name); ok {
 			t.Errorf("%q kept as %q", name, got)
 		}
+	}
+}
+
+func TestIncompleteFramesAreRejected(t *testing.T) {
+	for _, input := range []string{
+		strings.Repeat("x", 4096) + "\n",
+		"file 8 photo.png\nshort",
+	} {
+		if err := notify.Serve(strings.NewReader(input), io.Discard, notify.Home{}, time.Hour); err == nil {
+			t.Error("accepted an invalid frame")
+		}
+	}
+}
+
+func TestMediaNeedsASignatureMatchingItsName(t *testing.T) {
+	input := "file 10 picture.png\nplain text"
+
+	home := notify.Home{File: func(_ string, _ io.Reader) { t.Error("received a file with the wrong signature") }}
+	if err := notify.Serve(strings.NewReader(input), io.Discard, home, time.Hour); err != nil {
+		t.Fatal(err)
 	}
 }

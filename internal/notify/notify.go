@@ -26,11 +26,15 @@ package notify
 
 import (
 	"bufio"
+	"bytes"
 	_ "embed"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -49,37 +53,61 @@ var server string
 // Server is the bash script that is the machine's end of the channel. It puts
 // notify-send there for notifications and xdg-open for links, whichever the
 // session is to have, and gives up when box has been silent for idle.
-func Server(idle time.Duration, notifications, links bool) string {
+func Server(idle time.Duration, notifications, links, files bool) string {
 	var names []string
 
 	if notifications {
 		names = append(names, "notify-send")
 	}
 
-	if links {
+	if links || files {
 		names = append(names, "xdg-open")
 	}
 
 	return strings.NewReplacer(
 		"@NOTIFY@", strings.TrimRight(shim, "\n"),
-		"@OPEN@", strings.TrimRight(strings.Replace(opener, "@MEDIA@", strings.Join(media, "|"), 1), "\n"),
+		"@OPEN@", strings.TrimRight(strings.Replace(opener, "@MEDIA@", strings.Join(slices.Sorted(maps.Keys(media)), "|"), 1), "\n"),
 		"@NAMES@", strings.Join(names, " "),
 		"@IDLE@", strconv.Itoa(int(idle.Seconds())),
 		"@LIMIT@", strconv.Itoa(MaxFile),
+		"@LINKS@", strconv.FormatBool(links),
+		"@FILES@", strconv.FormatBool(files),
 	).Replace(server)
 }
 
 // MaxFile is the largest file the machine may send to be opened.
-const MaxFile = 2 << 30
+const MaxFile = 32 << 20
 
-// media are the kinds of file this computer opens for the machine, by the end
-// of the name: pictures, films, recordings and PDFs, which a viewer shows.
-// Nothing that runs, and nothing a browser would run.
-var media = []string{
-	"jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "tiff",
-	"mp4", "mov", "mkv", "webm", "avi", "m4v",
-	"mp3", "ogg", "oga", "opus", "m4a", "wav", "flac",
-	"pdf",
+// media lists the permitted extensions and their expected content types.
+var media = map[string]string{
+	"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+	"gif": "image/gif", "webp": "image/webp", "heic": "image/heic",
+	"bmp": "image/bmp", "tiff": "image/tiff",
+	"mp4": "video/mp4", "m4v": "video/mp4", "mov": "video/quicktime",
+	"mkv": "video/webm", "webm": "video/webm", "avi": "video/avi",
+	"mp3": "audio/mpeg", "ogg": "application/ogg", "oga": "application/ogg",
+	"opus": "application/ogg", "m4a": "audio/mp4", "wav": "audio/wave",
+	"flac": "audio/flac", "pdf": "application/pdf",
+}
+
+func mediaType(prefix []byte) string {
+	switch {
+	case bytes.HasPrefix(prefix, []byte("fLaC")):
+		return "audio/flac"
+	case bytes.HasPrefix(prefix, []byte("II*\x00")), bytes.HasPrefix(prefix, []byte("MM\x00*")):
+		return "image/tiff"
+	case len(prefix) >= 12 && string(prefix[4:8]) == "ftyp":
+		switch string(prefix[8:12]) {
+		case "heic", "heix", "hevc", "hevx":
+			return "image/heic"
+		case "qt  ":
+			return "video/quicktime"
+		case "M4A ":
+			return "audio/mp4"
+		}
+	}
+
+	return http.DetectContentType(prefix)
 }
 
 // MediaName makes the name a file of the machine is kept under here, or says
@@ -105,10 +133,8 @@ func MediaName(name string) (string, bool) {
 	}
 
 	kind := strings.ToLower(name[dot+1:])
-	for _, known := range media {
-		if kind == known {
-			return name[:dot+1] + kind, true
-		}
+	if _, ok := media[kind]; ok {
+		return name[:dot+1] + kind, true
 	}
 
 	return "", false
@@ -121,9 +147,7 @@ type Home struct {
 	Show func(Notice)
 	// Open opens a web address in the browser.
 	Open func(address string)
-	// File opens a picture, a film, a recording or a PDF that the machine
-	// sent, with what this computer shows such things with. name is safe to
-	// keep it under; content is all of it.
+	// File receives a media file with a safe name and matching signature.
 	File func(name string, content io.Reader)
 }
 
@@ -145,10 +169,11 @@ const (
 	refill = 2 * time.Second
 	// A browser tab is more than a line in a corner: three, and one more
 	// every five seconds.
-	linkBurst  = 3
-	linkRefill = 5 * time.Second
-	maxTitle   = 120
-	maxBody    = 400
+	linkBurst    = 3
+	linkRefill   = 5 * time.Second
+	maxTitle     = 120
+	maxBody      = 400
+	frameTimeout = 30 * time.Second
 )
 
 // Serve does what the machine asks of home until its end closes. in carries the
@@ -178,10 +203,11 @@ func Serve(in io.Reader, out io.Writer, home Home, beat time.Duration) error {
 	links := limiter{size: linkBurst, every: linkRefill, tokens: linkBurst, last: time.Now()}
 
 	lines := bufio.NewReader(in)
+	deadlines, _ := in.(interface{ SetReadDeadline(time.Time) error })
 
 	for {
-		line, err := lines.ReadString('\n')
-		if err != nil {
+		// An idle channel can wait for a new frame. A started frame has a deadline.
+		if _, err := lines.Peek(1); err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
@@ -189,7 +215,18 @@ func Serve(in io.Reader, out io.Writer, home Home, beat time.Duration) error {
 			return err
 		}
 
-		line = strings.TrimSuffix(line, "\n")
+		if deadlines != nil {
+			if err := deadlines.SetReadDeadline(time.Now().Add(frameTimeout)); err != nil {
+				return err
+			}
+		}
+
+		frame, err := lines.ReadSlice('\n')
+		if err != nil {
+			return err
+		}
+
+		line := strings.TrimSuffix(string(frame), "\n")
 
 		if header, ok := strings.CutPrefix(line, "file "); ok {
 			allowed := false
@@ -200,8 +237,12 @@ func Serve(in io.Reader, out io.Writer, home Home, beat time.Duration) error {
 			if err := receive(lines, header, home.File, allowed); err != nil {
 				return err
 			}
+		}
 
-			continue
+		if deadlines != nil {
+			if err := deadlines.SetReadDeadline(time.Time{}); err != nil {
+				return err
+			}
 		}
 
 		if address, ok := strings.CutPrefix(line, "open "); ok {
@@ -243,15 +284,42 @@ func receive(in *bufio.Reader, header string, open func(string, io.Reader), allo
 		return fmt.Errorf("the machine sent a file of no sensible size: %q", digits)
 	}
 
-	content := io.LimitReader(in, size)
+	content := &filePayload{io.LimitedReader{R: in, N: size}}
 
 	if kept, ok := MediaName(name); ok && allowed && open != nil {
-		open(kept, content)
+		prefix, err := in.Peek(int(min(size, 512)))
+		if err != nil {
+			return err
+		}
+
+		kind := kept[strings.LastIndexByte(kept, '.')+1:]
+		if mediaType(prefix) == media[kind] {
+			open(kept, content)
+		}
 	}
 
-	_, err = io.Copy(io.Discard, content)
+	if _, err := io.Copy(io.Discard, content); err != nil {
+		return err
+	}
 
-	return err
+	if content.N != 0 {
+		return io.ErrUnexpectedEOF
+	}
+
+	return nil
+}
+
+type filePayload struct {
+	io.LimitedReader
+}
+
+func (p *filePayload) Read(data []byte) (int, error) {
+	n, err := p.LimitedReader.Read(data)
+	if errors.Is(err, io.EOF) && p.N != 0 {
+		return n, io.ErrUnexpectedEOF
+	}
+
+	return n, err
 }
 
 // webAddress says whether the machine may have this opened: an http or https

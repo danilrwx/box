@@ -205,9 +205,9 @@ is not needed.
 |---|---|
 | Clipboard from the machine | OSC 52 caught in the terminal stream; shims for `xclip`, `wl-copy`, `xsel`, `pbcopy` |
 | Images to the machine | scripts named `xclip` and `wl-paste` on the machine ask the client for the image |
-| Links | a script named `xdg-open` on the machine hands an `http(s)` address to the client, for a target with `open: true`. A `localhost:PORT` address, or one carried along as the place to come back to, gets its port forwarded first. Still to come: `$BROWSER` and `sensible-browser` |
+| Links | a script named `xdg-open` on the machine hands an `http(s)` address to the client, for a target with `open: true`. A `localhost:PORT` address, or one carried along as the place to come back to, gets its port forwarded first with `open_ports: true`. Still to come: `$BROWSER` and `sensible-browser` |
 | Pictures and films from the machine | the same `xdg-open` sends the file to the client, which opens it with its own viewer and keeps it for a day. Only kinds that show: nothing that runs |
-| Ports | from the config (`ports`), over the shared connection, for the length of the session; and for a page opened from the machine that needs one. Still to come: noticing new listening ports on the machine and offering them |
+| Ports | from the config (`ports`), over the shared connection, for the length of the session; and for links when `open_ports: true` is set. Still to come: noticing new listening ports on the machine and offering them |
 | Files | `box cp` both ways |
 | A client directory on the machine | reverse sshfs: the client serves SFTP into a session stream, `sshfs` on the machine mounts it. No FUSE on the client. The screenshots directory is the first use |
 | The machine's files on the client | `box mount` with `sshfs`, where the client has FUSE |
@@ -329,14 +329,15 @@ proxy or model), a proxy through the machine into its network.
 
 The machine is trusted less than the client.
 
-- The machine may: put text on the client clipboard and show a notification, always
-  under the target's name. A target that was allowed it (`open: true`) may also
-  open an `http(s)` link and send a picture or a film to be shown; which files are
-  taken is the client's list, not the machine's word.
-- The client gives the machine one thing: an image from the clipboard, and only
-  when the shim asks. Clipboard text never travels to the machine by itself.
-- The SSH key stays on the client. The agent is forwarded with confirmation on
-  every use; nothing here weakens that.
+- Clipboard access, notifications, browser opening, media transfers and agent
+  forwarding each require permission in the target configuration. A remote
+  process can ask for the current PNG whenever `images: true` is active.
+- `open: true` permits HTTP(S) links. `open_ports: true` also permits automatic
+  loopback forwards. `receive_files: true` saves media privately for the user to
+  inspect and open.
+- `agent: true` lets the remote account use the local agent. Confirmation and
+  destination restrictions depend on how the identities were loaded. Container
+  and pod SSH host keys are checked like other SSH host keys.
 
 ## Weak points
 

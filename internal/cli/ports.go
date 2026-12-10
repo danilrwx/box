@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,6 +74,15 @@ func (p *ports) bring(here, there int) error {
 	return nil
 }
 
+func (p *ports) has(port int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	_, ok := p.made[port]
+
+	return ok
+}
+
 // close takes them all away again.
 func (p *ports) close() {
 	p.mu.Lock()
@@ -89,58 +99,50 @@ func (p *ports) close() {
 // its own, if it names localhost, and those of the addresses it carries along.
 // A page of a sign-in is an address elsewhere that says where to come back to,
 // "redirect_uri=http://localhost:7171/...", and coming back has to work.
-func loopbackPorts(address string) []int {
-	var found []int
-
-	add := func(raw string) {
-		parsed, err := url.Parse(raw)
-		if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" {
-			return
-		}
-
-		if !loopback(parsed.Hostname()) {
-			return
-		}
-
-		port, err := strconv.Atoi(parsed.Port())
-		if err != nil || port < 1024 || port > 65535 {
-			return
-		}
-
-		for _, known := range found {
-			if known == port {
-				return
-			}
-		}
-
-		found = append(found, port)
+func loopbackPorts(address string) ([]int, error) {
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return nil, err
 	}
 
-	add(address)
+	urls := []*url.URL{parsed}
+	for _, value := range parsed.Query()["redirect_uri"] {
+		if callback, err := url.Parse(value); err == nil {
+			urls = append(urls, callback)
+		}
+	}
 
-	if parsed, err := url.Parse(address); err == nil {
-		for _, values := range parsed.Query() {
-			for _, value := range values {
-				if strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") {
-					add(value)
-				}
-			}
+	var found []int
+
+	for _, target := range urls {
+		if target.Scheme != "http" && target.Scheme != "https" || !loopback(target.Hostname()) {
+			continue
+		}
+
+		port, err := strconv.Atoi(target.Port())
+		if err != nil || port < 1024 || port > 65535 {
+			return nil, fmt.Errorf("a loopback link needs an explicit port between 1024 and 65535")
+		}
+
+		if !slices.Contains(found, port) {
+			found = append(found, port)
 		}
 	}
 
 	if len(found) > 4 {
-		found = found[:4]
+		return nil, fmt.Errorf("a link can request at most four loopback ports")
 	}
 
-	return found
+	return found, nil
 }
 
 func loopback(host string) bool {
-	if host == "localhost" {
+	name := strings.TrimSuffix(strings.ToLower(host), ".")
+	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
 		return true
 	}
 
-	ip := net.ParseIP(host)
+	ip := net.ParseIP(name)
 
 	return ip != nil && ip.IsLoopback()
 }

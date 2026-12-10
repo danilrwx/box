@@ -129,9 +129,11 @@ container that publishes its SSH port is simply a host:
     port: 2222
 ```
 
-The host key of a pod or a container is not checked: it changes whenever the
-container is made again, and the way to it, the Docker socket or the cluster's
-API, already says whose it is.
+OpenSSH checks container and pod host keys. Verify the fingerprint on the
+first connection. If the workload is recreated with a new key, verify the
+replacement before updating your known hosts entry. For names reused across
+clusters or runtimes, set a distinct OpenSSH `HostKeyAlias` in the target's
+`ssh` options.
 
 ### Deckhouse Virtualization
 
@@ -263,51 +265,37 @@ notifications; nothing asks for your key again and again.
 
 ## The clipboard
 
-A program on a remote machine has one way to reach your clipboard: it prints an
-escape sequence (OSC 52) and hopes the terminal understands. Some terminals do.
-Terminal.app does not, and the text is lost without a word.
+Set `clipboard_write: true` to let a target put text on your clipboard. A
+program can do this during the session without a prompt, so enable it only for
+trusted targets. box handles OSC 52 copy requests itself when it has a local
+clipboard tool, and otherwise leaves them for the terminal. With the option
+off, box drops the OSC 52 requests it recognizes. Keep clipboard reads disabled
+in your terminal as well.
 
-box stands between ssh and your terminal and reads the stream itself. A copy
-request is taken out and handed to `pbcopy`, `wl-copy` or `xclip`; everything
-else passes through byte for byte.
-
-- The machine may **write** your clipboard. A request to **read** it is dropped:
-  the answer would be your clipboard typed into the remote machine.
-- Where your computer has no clipboard, requests are left in the stream for the
-  terminal.
-
-Nothing is installed on the machine for this. One thing is needed there: a
-multiplexer has to let a program's copy request through to the terminal. In
-tmux that is `set -s set-clipboard on` in the machine's `tmux.conf`; tmux's own
-copy mode works without it.
-
-To copy from a command line on the machine, pipe into the tool you would use at
-home; no arguments are needed:
-
-```sh
-kubectl get pod web -o yaml | xclip
-wl-copy "some text"
-```
-
-Under those names are the scripts box puts on the machine for
-[screenshots](#screenshots), and they send the text home the same way.
+For programs running inside tmux, `set -s set-clipboard on` lets programs issue
+copy requests. tmux's own copy mode works without it. With `images: true` as
+well, box installs remote clipboard tools that can send text back through OSC
+52 or the headless Wayland clipboard.
 
 ## Screenshots
+
+Set `images: true` on a trusted target to enable this channel. While the
+session is open, a remote program can request the current PNG without waiting
+for a local paste action. Prefer a file you send explicitly when the remote
+program should only see a single image.
 
 Take a screenshot on your computer and press Ctrl+V in a coding agent that
 uses `xclip` or `wl-paste` to read images. box puts scripts under those names,
 and under `wl-copy`, into `~/.local/bin` on the machine. While a session is open
 they ask your computer for the image.
 
-- **Only images, only when asked.** The text on your clipboard is never given
-  to the machine, whatever it asks for: it may be a password.
+- The image channel offers PNG only. Clipboard text may contain a password.
 - **Nothing is replaced.** A tool of your own with one of those names stays.
   Without a session the scripts hand over to the real program, if there is one.
 - **A computer someone sits at keeps its clipboard.** A program that has a
   display there (`DISPLAY` or `WAYLAND_DISPLAY`) always gets the real tools,
   session or not. Only what runs without one, which is what you
   start over SSH, is answered from your computer.
-- Use `images: false` to disable the clipboard channel for a target.
 
 The machine needs `bash` 4 or newer (any Linux has it; the bash 3 of macOS is
 too old), and `~/.local/bin` on the PATH, where Debian and Ubuntu put it once
@@ -318,10 +306,12 @@ On a headless Linux machine with Python 3, box provides a private Wayland
 clipboard and advertises it in the SSH session. Codex can read PNG through
 Wayland, and agents such as Qwen Code and Gemini CLI select `wl-paste` based
 on the session environment. Text copied through the Wayland clipboard goes
-back to your computer. Launch an agent from a new shell or tmux pane after
+back to your computer when `clipboard_write: true` is set. Launch an agent from a new shell or tmux pane after
 connecting with box. An existing graphical display takes precedence.
 
 ## Notifications
+
+Set `notifications: true` to enable desktop notifications for a target.
 
 A build that finished, a message that arrived: a program says so with
 `notify-send`, and on a machine reached over ssh nobody is there to see it. box
@@ -358,47 +348,30 @@ and `~/.local/bin` on the PATH, as for [screenshots](#screenshots).
 
 ## Opening things at home
 
-A program on the machine that wants something opened runs `xdg-open`: a link in
-a chat, the page a command-line tool asks you to sign in on, a photo somebody
-sent. There is no browser there and no screen. For a target that says so, box
-puts a script under that name on the machine, and the thing opens on your
-computer:
+Use these options on a target you trust. Each option defaults to off.
 
 ```yaml
 targets:
   vm:
     open: true
+    open_ports: true
+    receive_files: true
 ```
 
-- **A web address** opens in your browser. `http` and `https`, nothing else.
-- **A picture, a film, a recording, a PDF** is sent to your computer and
-  opened with what shows such files there. It is kept in your cache directory
-  for a day. Up to 2 GB.
+- `open` lets remote programs use `xdg-open` to open HTTP(S) links in your
+  local browser, with its normal browser profile.
+- `open_ports` also gives those links permission to create loopback forwards.
+  This applies to a loopback URL and a loopback OAuth `redirect_uri`. With
+  only `open` enabled, configure any required forward in `ports`. If a
+  required forward is unavailable, box blocks the link.
+- `receive_files` lets remote programs use `xdg-open` to send media and PDFs.
+  box checks that the file signature matches its extension, saves it in a
+  private cache and prints its path so you can inspect and open it yourself. A file can be up to 32 MiB. The cache holds up to
+  128 MiB and 128 files. box removes files older than a day on the next transfer.
 
-It is off unless asked for, because it is a real permission: whatever runs on
-that machine can then open a page in the browser where you are signed in to
-everything, and hand a file to your viewers. Give it to machines you trust.
-
-- **Nothing that runs.** A script, a program, an HTML page, a file that starts
-  a program of your computer: none of these is taken, whatever its name says on
-  the machine. box decides by its own list and does not take the machine's
-  word, and the file is kept under a name and in a place box chose.
-- **Only during a session.** Without one the script hands over to the
-  machine's real `xdg-open`, if there is one; nothing is kept for later.
-- **Not a flood.** Three at once, and one more every five seconds.
-- **A computer someone sits at keeps its own.** A program that has a display
-  there gets the real `xdg-open`, and so does anything box does not open.
-
-- **A page on the machine itself comes with its port.** An address on
-  `localhost` is the machine's own, and your browser would look for it on your
-  computer. box brings that [port](#ports) here first, and the same for a page
-  that says where to come back to: the sign-in of a command-line tool opens a
-  page elsewhere with `redirect_uri=http://localhost:7171/...` in it, and the
-  way back then works. So `glab auth login` on the machine finishes in the
-  browser on your desk.
-
-It travels the same way as [notifications](#notifications), and needs the same
-of the machine.
+Programs that already have a graphical display on the machine use its own
+opener. For example, `glab auth login` can open its sign-in page locally with
+`open: true` and forward the callback with `open_ports: true`.
 
 ## Ports
 
@@ -420,8 +393,8 @@ targets:
 - **A port that is taken** on your computer is said so, and the session opens
   without it. Ports below 1024 are not yours to give, so the port here is from
   1024 up; the one on the machine may be any.
-- **Without listing them:** with `open: true`, `xdg-open http://localhost:3000`
-  on the machine brings the port and opens the page in one go.
+- With `open: true` and `open_ports: true`, a request to open a loopback
+  URL can create its own forward.
 
 ## Files kept in step
 
@@ -467,15 +440,16 @@ change it or remove it, and the same happens there. It is two ordinary folders
 that box compares, not a mount: the machine needs nothing for it but a shell
 and GNU `find`, so it works in a pod as on a server.
 
-- **Only this folder.** Nothing outside it is read or written on either side.
+- Local file operations are confined to the configured share directory.
+  Use a dedicated exchange folder on a machine you trust.
 - **Changed on both sides at once**, your computer's version stays, and the
   machine's is kept beside it as `NAME.from-TARGET`. Nothing anyone wrote is
   lost; a notification says so.
 - **A machine that cannot be reached removes nothing.** A folder that could not
   be read is unknown, not empty.
 - **Files, whole.** Each is read into memory to be carried, so one larger than
-  256 MiB is left where it is, with a word about it. Empty folders and links do
-  not travel.
+  256 MiB is left where it is, with a word about it. A remote listing is
+  limited to 4 MiB. Empty folders and links do not travel.
 - **It stays.** When the session ends the two folders are as they were last
   made equal. This is not for secrets: a shared file is a file on the machine.
 
@@ -577,13 +551,14 @@ the `PATH` there.
 ```yaml
 targets:
   vm:
-    agent: true          # forward it; false forbids; unset leaves it to ssh
+    agent: true          # forward the agent for this target
 ```
 
-With the agent forwarded, Git and ssh on the machine sign with the key that
-stays on your computer. Whoever is root on the machine can ask your agent for
-signatures while you are connected; an agent that confirms every use
-(`ssh-add -c`) shows you each request.
+Agent forwarding is off unless `agent: true` is set. With forwarding enabled,
+the remote account and administrators of the machine can ask your agent to
+authenticate with keys loaded locally. Load a dedicated identity with
+confirmation (`ssh-add -c`) or destination restrictions (`ssh-add -h`) if
+your workflow needs forwarding.
 
 ## Every key
 
@@ -599,10 +574,13 @@ signatures while you are connected; an agent that confirms every use
 | `sudo`, `sudo_password` | on a target used in `via`: run the command there as root; the command here that prints the password |
 | `multiplexer`, `attach` | what holds the session: `tmux`, `zellij`, `herdr`, `none`, or a command of your own |
 | `session`, `dir` | the session's name (`work`) and where it starts |
-| `agent` | `true` forwards the SSH agent, `false` forbids it |
-| `images` | `false` to keep box's `xclip`, `wl-paste` and `wl-copy` off the machine |
-| `notifications` | `false` to keep box's `notify-send` off the machine |
-| `open` | `true` to let programs on the machine open web addresses and media files on your computer |
+| `agent` | `true` forwards the SSH agent |
+| `images` | `true` lets programs on the machine read your clipboard image |
+| `clipboard_write` | `true` lets programs on the machine write text to your clipboard |
+| `notifications` | `true` enables desktop notifications |
+| `open` | `true` lets programs on the machine open HTTP(S) addresses in your browser |
+| `open_ports` | `true` lets those links create loopback port forwards |
+| `receive_files` | `true` lets programs on the machine send media files to a local cache |
 | `ports` | ports of the machine that answer on your `localhost`: a number, or `"here:there"` |
 | `sync` | files kept the same on the machine |
 | `share` | a folder kept the same on both sides, both ways |

@@ -28,15 +28,13 @@ func TestAnAddressSaysWhichPortsOfTheMachineItNeeds(t *testing.T) {
 		"http://[::1]:9000/":                 {9000},
 		"https://example.org/":               nil,
 		"https://example.org:8443/":          nil,
-		"http://localhost/":                  nil,
-		"http://localhost:80/":               nil,
 		"http://localhost.example.org:3000/": nil,
 		"file:///etc/passwd":                 nil,
 		"https://gitlab.example.org/oauth/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A7171%2Fauth%2Fredirect&state=y": {7171},
-		"http://localhost:3000/?next=http%3A%2F%2F127.0.0.1%3A3001%2F&again=http%3A%2F%2Flocalhost%3A3000%2F":                         {3000, 3001},
+		"http://localhost:3000/?next=http%3A%2F%2F127.0.0.1%3A3001%2F&again=http%3A%2F%2Flocalhost%3A3000%2F":                         {3000},
 		"https://example.org/?to=localhost:5000": nil,
 	} {
-		if got := loopbackPorts(address); !reflect.DeepEqual(got, want) {
+		if got, err := loopbackPorts(address); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %v, want %v", address, got, want)
 		}
 	}

@@ -39,7 +39,7 @@ func Args(m config.Machine, home string) []string {
 		// address: two targets may name the same machine and reach it two ways.
 		args = append(args,
 			"-o", "ControlMaster=auto",
-			"-o", "ControlPath="+filepath.Join(home, ".ssh", config.ControlName(m.Name)),
+			"-o", "ControlPath="+filepath.Join(home, ".ssh", config.ControlName(m.Name, m.Agent)),
 			"-o", "ControlPersist=10m",
 		)
 	}
@@ -307,7 +307,7 @@ func control(m config.Machine, home, what string, here, there int) []string {
 
 	// "localhost" on both ends: whichever of the two families a program
 	// listens on there, and a browser asks for here.
-	return append(argv, "-O", what, "-L", fmt.Sprintf("%d:localhost:%d", here, there), m.Destination)
+	return append(argv, "-O", what, "-L", fmt.Sprintf("localhost:%d:localhost:%d", here, there), m.Destination)
 }
 
 // Open is the command line that opens the shared connection to the machine

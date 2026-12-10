@@ -21,14 +21,17 @@ package share
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"unicode"
 )
 
@@ -302,14 +305,15 @@ type Dir string
 // List walks the folder. One that is not there yet is made: an empty folder
 // is a folder.
 func (d Dir) List() (map[string]Stat, error) {
-	root := string(d)
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	root, err := d.open()
+	if err != nil {
 		return nil, err
 	}
+	defer root.Close() //nolint:errcheck // close a read-only directory handle
 
 	files := map[string]Stat{}
 
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -328,12 +332,9 @@ func (d Dir) List() (map[string]Stat, error) {
 			return err
 		}
 
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
+		if Valid(path) {
+			files[path] = Stat{Size: info.Size(), Mod: strconv.FormatInt(info.ModTime().UnixNano(), 10)}
 		}
-
-		files[filepath.ToSlash(rel)] = Stat{Size: info.Size(), Mod: strconv.FormatInt(info.ModTime().UnixNano(), 10)}
 
 		return nil
 	})
@@ -341,42 +342,107 @@ func (d Dir) List() (map[string]Stat, error) {
 	return files, err
 }
 
-func (d Dir) path(rel string) (string, error) {
-	if !Valid(rel) {
-		return "", fmt.Errorf("%q is not a path in the folder", rel)
+func (d Dir) open() (*os.Root, error) {
+	if err := os.MkdirAll(string(d), 0o700); err != nil {
+		return nil, err
 	}
 
-	return filepath.Join(string(d), filepath.FromSlash(rel)), nil
-}
-
-func (d Dir) Read(rel string) ([]byte, error) {
-	path, err := d.path(rel)
+	info, err := os.Lstat(string(d))
 	if err != nil {
 		return nil, err
 	}
 
-	return os.ReadFile(path)
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%q must be a directory", d)
+	}
+
+	root, err := os.OpenRoot(string(d))
+	if err != nil {
+		return nil, err
+	}
+
+	opened, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+
+		return nil, err
+	}
+
+	if !os.SameFile(info, opened) {
+		_ = root.Close()
+
+		return nil, fmt.Errorf("the shared directory %q changed while opening", d)
+	}
+
+	return root, nil
 }
 
-// Write puts the file there whole or not at all.
+func (d Dir) Read(rel string) ([]byte, error) {
+	if !Valid(rel) {
+		return nil, fmt.Errorf("%q is not a path in the folder", rel)
+	}
+
+	root, err := d.open()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close() //nolint:errcheck // close a read-only directory handle
+
+	file, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close() //nolint:errcheck // close a read-only file
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q is not a regular file", rel)
+	}
+
+	data, err := io.ReadAll(io.LimitReader(file, DefaultLimit+1))
+	if len(data) > DefaultLimit {
+		return nil, fmt.Errorf("%q exceeds the shared file size limit", rel)
+	}
+
+	return data, err
+}
+
+// Write publishes a complete file inside the shared directory.
 func (d Dir) Write(rel string, data []byte) error {
-	path, err := d.path(rel)
+	if !Valid(rel) {
+		return fmt.Errorf("%q is not a path in the folder", rel)
+	}
+
+	root, err := d.open()
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck // close a directory handle
+
+	parent := filepath.Dir(rel)
+	if err := root.MkdirAll(parent, 0o700); err != nil {
+		return err
+	}
+
+	tmp := filepath.Join(parent, rand.Text()+".box-new")
+
+	file, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		_ = root.Remove(tmp)
 		return err
 	}
 
-	tmp := path + ".box-new"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-
+	if err := root.Rename(tmp, rel); err != nil {
+		_ = root.Remove(tmp)
 		return err
 	}
 
@@ -385,19 +451,21 @@ func (d Dir) Write(rel string, data []byte) error {
 
 // Remove takes the file away, and the folders it leaves empty.
 func (d Dir) Remove(rel string) error {
-	path, err := d.path(rel)
+	if !Valid(rel) {
+		return fmt.Errorf("%q is not a path in the folder", rel)
+	}
+
+	root, err := d.open()
 	if err != nil {
 		return err
 	}
+	defer root.Close() //nolint:errcheck // close a directory handle
 
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 
-	// A folder that is not empty refuses, and that is where it ends.
-	dir := filepath.Dir(path)
-	for dir != string(d) && strings.HasPrefix(dir, string(d)) && os.Remove(dir) == nil {
-		dir = filepath.Dir(dir)
+	for dir := filepath.Dir(rel); dir != "." && root.Remove(dir) == nil; dir = filepath.Dir(dir) {
 	}
 
 	return nil

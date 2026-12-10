@@ -16,6 +16,7 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -32,7 +33,7 @@ func TestANotificationIsShownAsTheTargets(t *testing.T) {
 	found := func(string) (string, error) { return "/usr/bin/notify-send", nil }
 	missing := func(string) (string, error) { return "", errors.New("not found") }
 
-	notice := notify.Notice{Urgency: "critical", App: "Loop TUI", Title: `Anna" & display dialog "x`, Body: "5 &lt; 7 &amp; more"}
+	notice := notify.Notice{Urgency: "critical", App: "Loop TUI", Title: `Anna" & display dialog "x`, Body: "5 < 7 & more"}
 
 	mac := notification("darwin", missing, "vm", notice)
 
@@ -111,10 +112,9 @@ func TestAFileOfTheMachineIsKeptForADay(t *testing.T) {
 		t.Error("yesterday's file is still there")
 	}
 
-	found := func(string) (string, error) { return "/usr/bin/it", nil }
 	nowhere := func() (string, error) { return "", errors.New("no home") }
 
-	if viewer("darwin", found, nowhere) != nil {
+	if mediaReceiver(nowhere, io.Discard) != nil {
 		t.Error("a viewer with nowhere to keep files")
 	}
 }

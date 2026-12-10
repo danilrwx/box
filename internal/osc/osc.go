@@ -66,6 +66,7 @@ type Filter struct {
 // request. When onCopy returns true the request is dropped from the stream;
 // otherwise it travels on, for a terminal that may know what to do with it.
 //
+// A nil callback disables recognized OSC 52 writes.
 // A request to read the clipboard ("?") is always dropped: the answer would be
 // this computer's clipboard typed into the remote machine.
 func NewFilter(out io.Writer, onCopy func(text []byte) bool) *Filter {
@@ -187,7 +188,7 @@ func (f *Filter) release() {
 
 // finish handles a complete request; the terminator is not in held.
 func (f *Filter) finish(encoded []byte) {
-	handled := bytes.Equal(encoded, []byte("?"))
+	handled := f.copy == nil || bytes.Equal(encoded, []byte("?"))
 
 	if !handled {
 		if text, ok := decode(encoded); ok {

@@ -36,6 +36,7 @@ type Machine struct {
 	// Destination and SSHArgs are what ssh is given: ssh SSHArgs... Destination.
 	Destination string
 	SSHArgs     []string
+	Agent       bool
 
 	// Reach is the command that gets a byte stream to the machine's SSH server
 	// when it has no address of its own: "d8 v port-forward ...", "docker exec
@@ -44,7 +45,6 @@ type Machine struct {
 	Reach string
 
 	// Multiplex says box keeps one shared connection to the machine itself.
-	// Lima already does, in its own ssh configuration.
 	Multiplex bool
 
 	// Up is what brings such a machine up, for a person to run: box only says
@@ -66,7 +66,10 @@ type Machine struct {
 	Notifications bool
 	// Open says programs on the machine may open web addresses and media
 	// files on this computer.
-	Open bool
+	Open           bool
+	OpenPorts      bool
+	ReceiveFiles   bool
+	ClipboardWrite bool
 
 	// Sudo is set when reaching this machine runs a command under sudo on
 	// another one: that machine, and how to learn the password there.
@@ -100,8 +103,13 @@ type Sudo struct {
 // not the way there, and two targets that reach one machine by different ways
 // would otherwise share a connection, the second silently taking the first's
 // way.
-func ControlName(target string) string {
-	return "box-" + target + "-%C"
+func ControlName(target string, agent bool) string {
+	prefix := "box+"
+	if agent {
+		prefix = "box+A+"
+	}
+
+	return prefix + target + "-%C"
 }
 
 // SudoPasswordEnv carries the password from box to the ProxyCommand that ssh
@@ -206,6 +214,11 @@ func (f *File) via(m *Machine, target Target) error {
 		return fmt.Errorf("via %q: %w", target.Via, err)
 	}
 
+	// The hop uses a connection without access to the agent, even when
+	// direct sessions to that target forward it.
+	hop.Agent = false
+	hop.SSHArgs[len(hop.SSHArgs)-1] = "-a"
+
 	// A jump needs no rights on the machine in the middle; a command there may.
 	sudo := through.Sudo && m.Reach != ""
 
@@ -226,15 +239,15 @@ func (f *File) via(m *Machine, target Target) error {
 
 	if hop.Multiplex {
 		// %%C: this line is a ProxyCommand, where ssh reads % itself first.
-		// The same socket as the hop's own sessions use: one login there for both.
+		// Reuse the hop's sessions that also forbid agent forwarding.
 		words = append(words, "-o", "ControlMaster=auto",
-			"-o", "ControlPath=~/.ssh/"+strings.ReplaceAll(ControlName(hop.Name), "%", "%%"), "-o", "ControlPersist=10m")
+			"-o", "ControlPath=~/.ssh/"+strings.ReplaceAll(ControlName(hop.Name, false), "%", "%%"), "-o", "ControlPersist=10m")
 	}
 
 	// The machine in the middle only passes us on: it never gets our agent,
 	// whatever its own settings say.
 	words = append(words, hop.SSHArgs...)
-	words = append(words, "-a", hop.Destination)
+	words = append(words, hop.Destination)
 
 	proxy := "ProxyCommand=" + shell.Join(words) + " " + remote
 
@@ -332,7 +345,7 @@ func (t Target) ssh(m *Machine) error {
 }
 
 // lima: a VM on this computer. Lima writes an ssh configuration per instance,
-// with its own shared connection.
+// which box uses with a target-specific connection.
 func (t Target) lima(m *Machine) error {
 	if t.Host != "" || t.User != "" || t.VM != "" || t.Namespace != "" || t.Container != "" || t.Pod != "" || t.Context != "" {
 		return errors.New("the lima type takes instance only")
@@ -350,7 +363,6 @@ func (t Target) lima(m *Machine) error {
 	m.Destination = "lima-" + instance
 	m.Label = "Lima instance " + instance
 	m.SSHArgs = []string{"-F", "~/.lima/" + instance + "/ssh.config"}
-	m.Multiplex = false
 	m.Up = "limactl start " + instance
 
 	return nil
@@ -393,13 +405,6 @@ func (t Target) d8(m *Machine) error {
 // does, it dies right after the banner under kubectl exec.
 const sshd = "/usr/sbin/sshd -i -e -o LogLevel=ERROR"
 
-// A container's host key changes every time the container is made again, and
-// the way to it (the docker socket, the cluster's API) already says whose it
-// is. So it is not checked or remembered, as Lima does for its VMs.
-var unpinned = []string{
-	"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
-}
-
 // docker: a container with an SSH server in its image and your key in its
 // authorized_keys. docker exec carries the connection, so no port is published.
 //
@@ -415,7 +420,7 @@ func (t Target) docker(m *Machine, tool string) error {
 
 	m.Destination = t.Container + "." + tool
 	m.Reach = tool + " exec -i " + t.Container + " " + sshd
-	m.SSHArgs = append([]string{"-o", "ProxyCommand=" + m.Reach}, unpinned...)
+	m.SSHArgs = []string{"-o", "ProxyCommand=" + m.Reach}
 	m.Label = "container " + t.Container
 	m.Up = tool + " start " + t.Container
 
@@ -459,7 +464,7 @@ func (t Target) k8s(m *Machine) error {
 
 	m.Destination += ".k8s"
 	m.Reach = kubectl + " -- " + sshd
-	m.SSHArgs = append([]string{"-o", "ProxyCommand=" + m.Reach}, unpinned...)
+	m.SSHArgs = []string{"-o", "ProxyCommand=" + m.Reach}
 
 	return nil
 }
@@ -564,8 +569,8 @@ func (t Target) finish(m Machine) (Machine, error) {
 	}
 
 	switch {
-	case t.Agent == nil:
-	case *t.Agent:
+	case t.Agent != nil && *t.Agent:
+		m.Agent = true
 		m.SSHArgs = append(m.SSHArgs, "-A")
 	default:
 		m.SSHArgs = append(m.SSHArgs, "-a")
@@ -579,9 +584,16 @@ func (t Target) finish(m Machine) (Machine, error) {
 	}
 
 	m.Dir = t.Dir
-	m.Images = t.Images == nil || *t.Images
-	m.Notifications = t.Notifications == nil || *t.Notifications
+	m.Images = t.Images != nil && *t.Images
+	m.ClipboardWrite = t.ClipboardWrite
+	m.Notifications = t.Notifications != nil && *t.Notifications
 	m.Open = t.Open
+	m.OpenPorts = t.OpenPorts
+
+	m.ReceiveFiles = t.ReceiveFiles
+	if m.OpenPorts && !m.Open {
+		return Machine{}, errors.New("open_ports requires open: true")
+	}
 
 	switch {
 	case t.Attach != "" && t.Multiplexer != "":

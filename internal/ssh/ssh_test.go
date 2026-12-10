@@ -82,18 +82,21 @@ func TestAttach(t *testing.T) {
 	}{
 		{
 			"a host: one shared connection and the tmux session",
-			config.Machine{Name: "home", Destination: "server", Multiplex: true, SSHArgs: []string{"-A"}, Multiplexer: "tmux", Dir: "~/w"},
+			config.Machine{Name: "home", Destination: "server", Multiplex: true, Agent: true, SSHArgs: []string{"-A"}, Multiplexer: "tmux", Dir: "~/w"},
 			"work",
 			[]string{
-				"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-home-%C", "-o", "ControlPersist=10m",
+				"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box+A+home-%C", "-o", "ControlPersist=10m",
 				"-A", "-t", "server", `cd "$HOME"/'w'; exec tmux new-session -A -s 'work'`,
 			},
 		},
 		{
-			"Lima keeps its own connection; its config is found from the home",
-			config.Machine{Destination: "lima-default", SSHArgs: []string{"-F", "~/.lima/default/ssh.config"}, Multiplexer: "tmux"},
+			"Lima uses its generated configuration and a box connection",
+			config.Machine{Name: "vm", Destination: "lima-default", Multiplex: true, SSHArgs: []string{"-F", "~/.lima/default/ssh.config"}, Multiplexer: "tmux"},
 			"api",
-			[]string{"ssh", "-F", "/home/d/.lima/default/ssh.config", "-t", "lima-default", "exec tmux new-session -A -s 'api'"},
+			[]string{
+				"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box+vm-%C", "-o", "ControlPersist=10m",
+				"-F", "/home/d/.lima/default/ssh.config", "-t", "lima-default", "exec tmux new-session -A -s 'api'",
+			},
 		},
 		{
 			"no session is a login shell",

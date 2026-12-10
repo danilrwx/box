@@ -42,6 +42,7 @@ esac
 
 case $1 in
   http://*|https://*)
+    [ -f "$run/notify/links" ] || real "$@"
     case $1 in *[[:space:]]*) real "$@" ;; esac
     printf 'open %s\n' "$1" > "$run/notify/req"
     exit 0 ;;
@@ -49,6 +50,7 @@ esac
 
 # A picture, a film, a recording, a PDF: the file itself goes home and is opened
 # there. box takes nothing else, so nothing else is offered.
+[ -f "$run/notify/files" ] || real "$@"
 file=${1#file://}
 [ -f "$file" ] && [ -r "$file" ] || real "$@"
 case $(printf '%s' "${file##*.}" | tr '[:upper:]' '[:lower:]') in

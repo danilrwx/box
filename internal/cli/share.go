@@ -16,6 +16,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,7 +44,7 @@ type there struct {
 // machine's listing gone wrong, and no listing at all is better than half of
 // one: files it left out would look removed.
 func (t there) List() (map[string]share.Stat, error) {
-	out, err := t.app.Output(ssh.Riding(ssh.ShareList(t.machine, t.home, t.root)))
+	out, err := t.app.Output(ssh.Riding(ssh.ShareList(t.machine, t.home, t.root)), 4<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -62,8 +63,8 @@ func (t there) List() (map[string]share.Stat, error) {
 		}
 
 		size, err := strconv.ParseInt(fields[1], 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("the machine listed %q", line)
+		if err != nil || size < 0 {
+			return nil, errors.New("the machine returned an invalid file size")
 		}
 
 		files[fields[0]] = share.Stat{Size: size, Mod: fields[2]}
@@ -77,7 +78,7 @@ func (t there) Read(path string) ([]byte, error) {
 		return nil, fmt.Errorf("%q is not a path in the folder", path)
 	}
 
-	return t.app.Output(ssh.Riding(ssh.ShareRead(t.machine, t.home, t.root+"/"+path)))
+	return t.app.Output(ssh.Riding(ssh.ShareRead(t.machine, t.home, t.root+"/"+path)), share.DefaultLimit)
 }
 
 func (t there) Write(path string, data []byte) error {
@@ -93,7 +94,7 @@ func (t there) Remove(path string) error {
 		return fmt.Errorf("%q is not a path in the folder", path)
 	}
 
-	_, err := t.app.Output(ssh.Riding(ssh.ShareRemove(t.machine, t.home, t.root, path)))
+	_, err := t.app.Output(ssh.Riding(ssh.ShareRemove(t.machine, t.home, t.root, path)), 0)
 
 	return err
 }
@@ -109,7 +110,7 @@ func (a *App) sharer(machine config.Machine) *share.Pair {
 		Name:  machine.Name,
 	}
 
-	if a.Show != nil {
+	if machine.Notifications && a.Show != nil {
 		pair.Note = func(text string) {
 			a.Show(machine.Name, notify.Notice{Urgency: "normal", App: "shared folder", Title: text})
 		}
@@ -144,13 +145,6 @@ func shareLock(target string) (release func()) {
 	}
 
 	return func() { _ = file.Close() }
-}
-
-// sharedConnection says whether commands to the machine ride a connection
-// that is kept: box's own, or the one Lima keeps. Without one every look at
-// the folder would be a new connection, and the folder is not kept at all.
-func sharedConnection(machine config.Machine) bool {
-	return machine.Multiplex || machine.Type == "lima"
 }
 
 // watchShare repeats the round until ctx ends. It is silent: the terminal

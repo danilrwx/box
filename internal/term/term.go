@@ -33,14 +33,20 @@ import (
 // Run runs cmd to its end and returns its exit code.
 //
 // When in is a terminal the command gets a pseudo-terminal of the same size,
-// and its output passes through filter on the way to out. Without a terminal
-// (a pipe, a script) there is nothing to stand between: the command gets in
-// and out as they are.
+// and its output passes through filter. With piped input, only output sent
+// to a terminal is filtered.
 func Run(cmd *exec.Cmd, in *os.File, out io.Writer, filter func(io.Writer) io.Writer) (int, error) {
 	stdin := int(in.Fd())
 
 	if !term.IsTerminal(stdin) {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, os.Stderr
+		if file, ok := out.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
+			cmd.Stdout = filter(out)
+		}
+
+		if term.IsTerminal(int(os.Stderr.Fd())) {
+			cmd.Stderr = filter(os.Stderr)
+		}
 
 		return exitCode(cmd.Run())
 	}

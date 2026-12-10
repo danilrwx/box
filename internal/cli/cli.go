@@ -59,7 +59,7 @@ type App struct {
 	// Push runs the command argv with content on its standard input.
 	Push func(argv []string, content []byte) error
 	// Output runs the command argv and returns what it printed.
-	Output func(argv []string) ([]byte, error)
+	Output func(argv []string, limit int) ([]byte, error)
 	// ReadFile reads a file of this computer.
 	ReadFile func(path string) ([]byte, error)
 	// SyncEvery is how often the sync files are looked at during a session.
@@ -86,8 +86,7 @@ type App struct {
 	Show func(target string, notice notify.Notice)
 	// Open opens a web address in this computer's browser; nil when it cannot.
 	Open func(address string)
-	// File keeps a media file the machine sent and opens it with this
-	// computer's viewer; nil when it cannot.
+	// File saves a media file that the machine sent.
 	File func(name string, content io.Reader)
 	// Probe runs the command argv for its exit code.
 	Probe func(argv []string) error
@@ -121,7 +120,7 @@ func Main() int {
 		Notify:   notifyChannel,
 		Show:     shower(runtime.GOOS, exec.LookPath),
 		Open:     browser(runtime.GOOS, exec.LookPath),
-		File:     viewer(runtime.GOOS, exec.LookPath, os.UserCacheDir),
+		File:     mediaReceiver(os.UserCacheDir, os.Stderr),
 		Mkdir:    func(path string) error { return os.MkdirAll(path, 0o700) },
 		Probe:    probe,
 		Password: password,
@@ -478,7 +477,7 @@ func (a *App) session(args []string) error {
 
 	// The folder is kept by one session at a time, and only over the connection
 	// the session opens: the first look comes once that is there.
-	if machine.Share != nil && !sharedConnection(machine) {
+	if machine.Share != nil && !machine.Multiplex {
 		fmt.Fprintf(a.Stderr, "box: the shared folder needs the connection to %q to be a shared one; it is not kept\n", machine.Name)
 	} else if machine.Share != nil {
 		if release := shareLock(machine.Name); release != nil {
@@ -549,7 +548,11 @@ func (a *App) session(args []string) error {
 
 	// Images from this clipboard, for as long as the session lasts. Not being
 	// able to is no reason not to open it.
-	copyText := a.copier()
+	var copyText func([]byte) bool
+	if machine.ClipboardWrite {
+		copyText = a.copier()
+	}
+
 	clipboardReady := false
 
 	if machine.Images && a.Images != nil {
@@ -583,26 +586,43 @@ func (a *App) session(args []string) error {
 		}
 	}
 
-	if machine.Open {
+	if machine.ReceiveFiles {
 		home.File = a.File
+	}
 
-		// A page on the machine itself, or one that comes back to it after a
-		// sign-in, needs the machine's port here before the browser asks for it.
-		if a.Open != nil {
-			home.Open = func(address string) {
-				for _, port := range loopbackPorts(address) {
-					if err := brought.bring(port, port); err != nil && a.Show != nil {
-						a.Show(machine.Name, notify.Notice{Urgency: "normal", App: "box", Title: fmt.Sprintf("The page needs port %d of the machine", port), Body: err.Error()})
+	if machine.Open && a.Open != nil {
+		home.Open = func(address string) {
+			ports, err := loopbackPorts(address)
+			if err == nil {
+				for _, port := range ports {
+					if !machine.OpenPorts && !brought.has(port) {
+						err = fmt.Errorf("local port %d is not forwarded for this target", port)
+						break
+					}
+
+					if machine.OpenPorts {
+						err = brought.bring(port, port)
+						if err != nil {
+							break
+						}
 					}
 				}
-
-				a.Open(address)
 			}
+
+			if err != nil {
+				if a.Show != nil {
+					a.Show(machine.Name, notify.Notice{Urgency: "normal", App: "box", Title: "Link blocked", Body: err.Error()})
+				}
+
+				return
+			}
+
+			a.Open(address)
 		}
 	}
 
-	if opens := home.Open != nil || home.File != nil; home.Show != nil || opens {
-		argv := ssh.Riding(ssh.Notify(machine, a.Getenv("HOME"), notify.Server(secretIdle, home.Show != nil, opens)))
+	if home.Show != nil || home.Open != nil || home.File != nil {
+		argv := ssh.Riding(ssh.Notify(machine, a.Getenv("HOME"), notify.Server(secretIdle, home.Show != nil, home.Open != nil, home.File != nil)))
 		if release, err := a.Notify(argv, home); err == nil {
 			defer release()
 		} else {
@@ -632,15 +652,16 @@ func (a *App) copier() func([]byte) bool {
 }
 
 func attach(argv []string, onCopy func([]byte) bool) (int, error) {
-	var filter *osc.Filter
+	var filters []*osc.Filter
 
 	code, err := term.Run(exec.Command(argv[0], argv[1:]...), os.Stdin, os.Stdout, func(w io.Writer) io.Writer {
-		filter = osc.NewFilter(w, onCopy)
+		filter := osc.NewFilter(w, onCopy)
+		filters = append(filters, filter)
 
 		return filter
 	})
 
-	if filter != nil {
+	for _, filter := range filters {
 		_ = filter.Flush()
 	}
 
@@ -682,30 +703,64 @@ func reach(check, open []string) error {
 	return cmd.Run()
 }
 
-func output(argv []string) ([]byte, error) {
-	cmd := exec.Command(argv[0], argv[1:]...)
+const commandTimeout = 2 * time.Minute
 
-	var complaint bytes.Buffer
+// commandOutput caps data from remote commands and keeps only a short diagnostic.
+func commandOutput(argv []string, input io.Reader, limit int) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
 
-	cmd.Stderr = &complaint
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdin = input
+	cmd.WaitDelay = time.Second
 
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s", err, firstLine(complaint.String(), "no word of why"))
+	var stdout, stderr bytes.Buffer
+
+	exceeded := false
+	cmd.Stdout = writerFunc(func(data []byte) (int, error) {
+		if len(data) > limit-stdout.Len() {
+			exceeded = true
+
+			cancel()
+
+			return 0, errors.New("the machine exceeded the output limit")
+		}
+
+		return stdout.Write(data)
+	})
+	cmd.Stderr = diagnosticWriter(&stderr)
+
+	err := cmd.Run()
+	switch {
+	case exceeded:
+		return nil, errors.New("the machine exceeded the output limit")
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case err != nil:
+		return nil, fmt.Errorf("%w: %q", err, firstLine(stderr.String(), "no word of why"))
+	default:
+		return stdout.Bytes(), nil
 	}
+}
 
-	return out, nil
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(data []byte) (int, error) { return f(data) }
+
+func diagnosticWriter(buffer *bytes.Buffer) io.Writer {
+	return writerFunc(func(data []byte) (int, error) {
+		_, _ = buffer.Write(data[:min(len(data), 4096-buffer.Len())])
+		return len(data), nil
+	})
+}
+
+func output(argv []string, limit int) ([]byte, error) {
+	return commandOutput(argv, nil, limit)
 }
 
 func push(argv []string, content []byte) error {
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdin = bytes.NewReader(content)
-
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
-	}
-
-	return nil
+	_, err := commandOutput(argv, bytes.NewReader(content), 4096)
+	return err
 }
 
 // replaceFile writes content beside path and moves it into place, with the

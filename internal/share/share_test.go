@@ -271,3 +271,32 @@ func TestWhatIsTooLargeOrOddlyNamedStaysWhereItIs(t *testing.T) {
 		}
 	}
 }
+
+func TestShareOperationsKeepTheirDirectoryBoundary(t *testing.T) {
+	folder := share.Dir(t.TempDir())
+
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(string(folder), "linked")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := folder.Write("regular/report.txt", []byte("report")); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := folder.Read("regular/report.txt"); err != nil || string(got) != "report" {
+		t.Fatalf("read returned %q, %v", got, err)
+	}
+
+	if err := folder.Write("linked/report.txt", nil); err == nil {
+		t.Fatal("accepted a path that resolves outside the share")
+	}
+
+	if _, err := folder.Read("linked/report.txt"); err == nil {
+		t.Fatal("read accepted a path that resolves outside the share")
+	}
+
+	if err := folder.Remove("linked/report.txt"); err == nil {
+		t.Fatal("remove accepted a path that resolves outside the share")
+	}
+}

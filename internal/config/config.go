@@ -113,17 +113,13 @@ type Target struct {
 	// prints it. A program gets them when it is started through box-env.
 	Env []EnvEntry `yaml:"env"`
 
-	// Images lets a program on the machine paste an image from this computer's
-	// clipboard, a screenshot into a coding agent. It is on unless set to false:
-	// box then puts no xclip, wl-paste and wl-copy of its own on the machine.
-	Images *bool `yaml:"images"`
-	// Notifications lets programs on the machine show notifications on this
-	// computer. Unset means yes.
-	Notifications *bool `yaml:"notifications"`
-	// Open lets programs on the machine open things on this computer: web
-	// addresses in its browser, pictures and films in its viewers. Unset means
-	// no: a machine that opens things here has to be one you trust.
-	Open bool `yaml:"open"`
+	// Desktop integrations require explicit permission on each target.
+	Images         *bool `yaml:"images"`
+	ClipboardWrite bool  `yaml:"clipboard_write"`
+	Notifications  *bool `yaml:"notifications"`
+	Open           bool  `yaml:"open"`
+	OpenPorts      bool  `yaml:"open_ports"`
+	ReceiveFiles   bool  `yaml:"receive_files"`
 	// Ports are ports of the machine that answer on this computer's localhost
 	// while a session is open: a number, the same on both sides, or
 	// "here:there".
@@ -132,8 +128,7 @@ type Target struct {
 	// SSH are extra arguments for ssh, before the host.
 	SSH []string `yaml:"ssh"`
 
-	// Agent forwards the SSH agent (true), forbids it (false), or leaves the
-	// decision to the ssh configuration when unset.
+	// Agent forwards the SSH agent only when explicitly true.
 	Agent *bool `yaml:"agent"`
 
 	// Start and Stop are keys of an earlier box, which brought machines up and

@@ -61,7 +61,7 @@ func auto(dir, session string) string {
 // control is how every ssh to a target begins: its own kept connection.
 func control(target string) []string {
 	return []string{
-		"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box-" + target + "-%C", "-o", "ControlPersist=10m",
+		"ssh", "-o", "ControlMaster=auto", "-o", "ControlPath=/home/d/.ssh/box+" + target + "-%C", "-o", "ControlPersist=10m",
 	}
 }
 
@@ -245,7 +245,7 @@ func newWorld(t *testing.T, configuration string) *world {
 }
 
 func TestSession(t *testing.T) {
-	with := func(target string, rest ...string) []string { return append(control(target), rest...) }
+	with := func(target string, rest ...string) []string { return append(append(control(target), "-a"), rest...) }
 
 	tests := []struct {
 		name string
@@ -255,7 +255,7 @@ func TestSession(t *testing.T) {
 		{
 			// Only led to: bringing a VM up is its own tool's business.
 			"bare box is the default target", nil,
-			[]string{"ssh", "-F", "/home/d/.lima/default/ssh.config", "-t", "lima-default", auto("", "work")},
+			append(control("vm"), "-F", "/home/d/.lima/default/ssh.config", "-a", "-t", "lima-default", auto("", "work")),
 		},
 		{
 			"a target",
@@ -424,7 +424,7 @@ func TestHelpAndVersionNeedNoConfiguration(t *testing.T) {
 // Without a clipboard on this computer the request must stay in the stream,
 // for a terminal that may take it.
 func TestCopyIsDeclinedWithoutAClipboard(t *testing.T) {
-	w := newWorld(t, targets)
+	w := newWorld(t, "targets: {server: {clipboard_write: true}}")
 
 	if code := w.app.Run([]string{"server"}); code != 0 {
 		t.Fatal(w.err.String())
@@ -839,7 +839,6 @@ targets:
 // A container is an SSH machine like any other: only the way to its SSH server
 // differs, and that is one option for ssh.
 func TestContainers(t *testing.T) {
-	unpinned := []string{"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR"}
 	with := func(parts ...[]string) []string { return slices.Concat(parts...) }
 
 	tests := []struct {
@@ -851,21 +850,21 @@ func TestContainers(t *testing.T) {
 			// A stopped one is not started: that is docker's to do.
 			"a local container: docker exec carries the connection",
 			"api",
-			with(control("api"), []string{"-o", "ProxyCommand=docker exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR"}, unpinned,
+			with(control("A+api"), []string{"-o", "ProxyCommand=docker exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR"},
 				[]string{"-A", "-t", "dev@api.docker", auto("/src", "work")}),
 		},
 		{
 			"a container on another machine: docker runs there",
 			"remote",
 			with(control("remote"), []string{
-				"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-build-%%C' '-o' 'ControlPersist=10m' ` +
+				"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box+build-%%C' '-o' 'ControlPersist=10m' ` +
 					`'-a' 'build.example.com' 'docker exec -i api /usr/sbin/sshd -i -e -o LogLevel=ERROR'`,
-			}, unpinned, []string{"-t", "api.docker", auto("", "work")}),
+			}, []string{"-a", "-t", "api.docker", auto("", "work")}),
 		},
 		{
 			"a container that publishes a port is a host",
 			"published",
-			with(control("published"), []string{"-p", "2222", "-t", "localhost", auto("", "work")}),
+			with(control("published"), []string{"-p", "2222", "-a", "-t", "localhost", auto("", "work")}),
 		},
 	}
 
@@ -945,10 +944,10 @@ func TestTheSocketDirectoryIsMade(t *testing.T) {
 		t.Errorf("made %q", w.made)
 	}
 
-	// Lima keeps its own connection elsewhere.
+	// Lima uses the same connection policy with its generated SSH configuration.
 	w = newWorld(t, targets)
 
-	if code := w.app.Run([]string{"vm"}); code != 0 || len(w.made) != 0 {
+	if code := w.app.Run([]string{"vm"}); code != 0 || !reflect.DeepEqual(w.made, []string{"/home/d/.ssh"}) {
 		t.Errorf("exit %d, made %q", code, w.made)
 	}
 }
@@ -982,7 +981,7 @@ targets:
 		t.Fatalf("the two do not name one machine: %q, %q", direct, through)
 	}
 
-	if direct[4] == through[4] || direct[4] != "ControlPath=/home/d/.ssh/box-direct-%C" {
+	if direct[4] == through[4] || direct[4] != "ControlPath=/home/d/.ssh/box+direct-%C" {
 		t.Errorf("connections: %q and %q", direct[4], through[4])
 	}
 
@@ -1000,7 +999,7 @@ func (noImage) Image() []byte { return nil }
 // name for as long as the session lasts; a target may decline it, and a
 // computer with nothing to show it with does not ask.
 func TestNotificationsForTheSession(t *testing.T) {
-	config := "targets: {server: , quiet: {notifications: false}}"
+	config := "targets: {server: {notifications: true}, quiet: {}}"
 
 	w := newWorld(t, config)
 
@@ -1056,8 +1055,8 @@ func TestPortsOfTheMachineAnswerHereForTheSession(t *testing.T) {
 	sort.Strings(asked)
 
 	want := []string{
-		"-O cancel -L 3000:localhost:3000 server", "-O cancel -L 8080:localhost:80 server",
-		"-O forward -L 3000:localhost:3000 server", "-O forward -L 8080:localhost:80 server",
+		"-O cancel -L localhost:3000:localhost:3000 server", "-O cancel -L localhost:8080:localhost:80 server",
+		"-O forward -L localhost:3000:localhost:3000 server", "-O forward -L localhost:8080:localhost:80 server",
 	}
 	if !reflect.DeepEqual(asked, want) {
 		t.Errorf("asked %q", asked)
@@ -1073,7 +1072,7 @@ func TestPortsOfTheMachineAnswerHereForTheSession(t *testing.T) {
 // A page that is on the machine, or comes back to it after a sign-in, gets the
 // machine's port here before the browser is sent to it.
 func TestAPageThatLeadsBackToTheMachineGetsItsPort(t *testing.T) {
-	w := newWorld(t, "targets: {server: {open: true, notifications: false}}")
+	w := newWorld(t, "targets: {server: {open: true, open_ports: true}}")
 	w.answers["-O forward"] = true
 
 	var opened []string
@@ -1092,15 +1091,36 @@ func TestAPageThatLeadsBackToTheMachineGetsItsPort(t *testing.T) {
 		t.Fatal(w.err.String())
 	}
 
-	if len(opened) != 2 || !strings.HasPrefix(opened[0], "https://gitlab.example.org/") || !strings.Contains(opened[1], "-O forward -L 7171:localhost:7171 server") {
+	if len(opened) != 2 || !strings.HasPrefix(opened[0], "https://gitlab.example.org/") || !strings.Contains(opened[1], "-O forward -L localhost:7171:localhost:7171 server") {
 		t.Errorf("opened %q", opened)
+	}
+}
+
+func TestLoopbackLinksRequireAnActiveForward(t *testing.T) {
+	for _, cfg := range []string{
+		"{open: true}",
+		"{open: true, open_ports: true}",
+		"{open: true, ports: [3000]}",
+	} {
+		t.Run(cfg, func(t *testing.T) {
+			w := newWorld(t, "targets: {server: "+cfg+"}")
+			w.app.Open = func(address string) { t.Errorf("opened %s without a forward", address) }
+			w.app.Notify = func(_ []string, home notify.Home) (func(), error) {
+				home.Open("http://localhost:3000/")
+				return func() {}, nil
+			}
+
+			if code := w.app.Run([]string{"server"}); code != 0 {
+				t.Fatal(w.err.String())
+			}
+		})
 	}
 }
 
 // A page is opened here only for a target that was allowed it: a machine that
 // opens pages in this browser has to be one you trust.
 func TestOpeningOnlyForATargetThatMay(t *testing.T) {
-	config := "targets: {server: , trusted: {open: true, notifications: false}}"
+	config := "targets: {server: , trusted: {open: true, receive_files: true}}"
 
 	var opened []string
 
@@ -1136,7 +1156,7 @@ func TestOpeningOnlyForATargetThatMay(t *testing.T) {
 // The image channel is opened for the session and closed after it, on a
 // computer that has a clipboard to read; a target may decline it.
 func TestImagesForTheSession(t *testing.T) {
-	config := "targets: {server: , quiet: {images: false}}"
+	config := "targets: {server: {images: true}, quiet: {}}"
 
 	w := newWorld(t, config)
 	w.app.Images = noImage{}

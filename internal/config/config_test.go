@@ -57,18 +57,18 @@ func TestMachine(t *testing.T) {
 
 	want := map[string]config.Machine{
 		"vm": {
-			Name: "vm", Type: "lima", Images: true, Notifications: true, Label: "Lima instance default", Destination: "lima-default",
-			SSHArgs:     []string{"-F", "~/.lima/default/ssh.config"},
+			Name: "vm", Type: "lima", Label: "Lima instance default", Destination: "lima-default", Multiplex: true,
+			SSHArgs:     []string{"-F", "~/.lima/default/ssh.config", "-a"},
 			Up:          "limactl start default",
 			Multiplexer: "auto", Session: "work", Dir: "~/w",
 		},
-		"server": {Name: "server", Type: "ssh", Images: true, Notifications: true, Label: "host server", Destination: "server", Multiplex: true, Multiplexer: "auto", Session: "work"},
+		"server": {Name: "server", Type: "ssh", Label: "host server", Destination: "server", SSHArgs: []string{"-a"}, Multiplex: true, Multiplexer: "auto", Session: "work"},
 		"build": {
-			Name: "build", Type: "ssh", Images: true, Notifications: true, Label: "host build.example.com", Destination: "dev@build.example.com", Multiplex: true,
+			Name: "build", Type: "ssh", Label: "host build.example.com", Destination: "dev@build.example.com", Agent: true, Multiplex: true,
 			SSHArgs: []string{"-J", "jump", "-A"}, Multiplexer: "auto", Session: "main",
 		},
 		"cluster": {
-			Name: "cluster", Type: "d8", Images: true, Notifications: true, Label: "VM dev in namespace team", Destination: "cloud@dev.team", Multiplex: true,
+			Name: "cluster", Type: "d8", Label: "VM dev in namespace team", Destination: "cloud@dev.team", Multiplex: true,
 			Reach:   "d8 v port-forward --stdio=true %h %p",
 			SSHArgs: []string{"-o", "ProxyCommand=d8 v port-forward --stdio=true %h %p", "-a"}, Multiplexer: "none",
 		},
@@ -143,7 +143,7 @@ targets:
 	}
 
 	wantArgs := []string{
-		"-o", `ProxyCommand='ssh' '-F' "$HOME"/'.lima/default/ssh.config' '-a' 'lima-default' 'd8 v port-forward --stdio=true %h %p'`,
+		"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box+vm-%%C' '-o' 'ControlPersist=10m' '-F' "$HOME"/'.lima/default/ssh.config' '-a' 'lima-default' 'd8 v port-forward --stdio=true %h %p'`,
 		"-A",
 	}
 	if !reflect.DeepEqual(cluster.SSHArgs, wantArgs) || cluster.Destination != "cloud@dev.team" {
@@ -162,7 +162,7 @@ targets:
 	}
 
 	wantArgs = []string{
-		"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box-jump-%%C' '-o' 'ControlPersist=10m' '-a' 'jump.example.com' -W %h:%p`,
+		"-o", `ProxyCommand='ssh' '-o' 'ControlMaster=auto' '-o' 'ControlPath=~/.ssh/box+jump-%%C' '-o' 'ControlPersist=10m' '-a' 'jump.example.com' -W %h:%p`, "-a",
 	}
 	if !reflect.DeepEqual(inner.SSHArgs, wantArgs) {
 		t.Errorf("inner: %q", inner.SSHArgs)

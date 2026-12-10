@@ -28,6 +28,8 @@ trap cleanup EXIT
 
 mkfifo "$dir/req"
 echo $$ > "$dir/pid"
+if @LINKS@; then touch "$dir/links"; fi
+if @FILES@; then touch "$dir/files"; fi
 
 # The shims, in the one directory a login shell has on its PATH ahead of the
 # system's: those this session is to have. A file of the user's own with such a
