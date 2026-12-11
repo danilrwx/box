@@ -16,9 +16,8 @@
 // the machine that asks for one: Ctrl+V with a screenshot in a coding agent.
 //
 // Programs can use the xclip and wl-paste scripts installed by Server or the
-// private Wayland socket on Linux. Both paths use the same connection
-// to request images from box. The Wayland socket can also send copied text
-// back to the client.
+// private Wayland socket on Linux. A tmux pane can also request PNGs over
+// OSC 5522. All paths use the same connection to box.
 package paste
 
 import (
@@ -32,6 +31,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/danilrwx/box/internal/shell"
 )
 
 //go:embed shim.sh
@@ -39,6 +40,9 @@ var shim string
 
 //go:embed wayland.py
 var wayland string
+
+//go:embed tmux.py
+var tmux string
 
 //go:embed server.sh
 var server string
@@ -52,9 +56,11 @@ const Bin = ".local/bin"
 
 // Server is the bash script that is the machine's end of the channel. It gives
 // up when box has been silent for idle.
-func Server(idle time.Duration) string {
+func Server(idle time.Duration, tmuxSession string) string {
 	script := strings.Replace(server, "@SHIM@", strings.TrimRight(shim, "\n"), 1)
 	script = strings.Replace(script, "@WAYLAND@", strings.TrimRight(wayland, "\n"), 1)
+	script = strings.Replace(script, "@TMUX_BRIDGE@", strings.TrimRight(tmux, "\n"), 1)
+	script = strings.Replace(script, "@TMUX_SESSION@", shell.Quote(tmuxSession), 1)
 
 	return strings.Replace(script, "@IDLE@", fmt.Sprint(int(idle.Seconds())), 1)
 }

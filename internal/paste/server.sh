@@ -21,6 +21,10 @@ dir=$(mktemp -d "$run/clip.XXXXXXXXXX")
 
 # The latest session answers; when it goes, the name goes unless someone newer took it.
 cleanup() {
+  if [ -n "${tmux_pid:-}" ]; then
+    kill "$tmux_pid" 2>/dev/null || true
+    wait "$tmux_pid" 2>/dev/null || true
+  fi
   if [ -n "${wayland_pid:-}" ]; then
     kill "$wayland_pid" 2>/dev/null || true
     wait "$wayland_pid" 2>/dev/null || true
@@ -69,6 +73,15 @@ done
 # Read-write: the pipe then has a reader whether or not a shim is writing.
 exec 3<>"$dir/req"
 ln -sfn "$dir" "$run/clip"
+tmux_session=@TMUX_SESSION@
+if [ -n "$tmux_session" ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}${WAYLAND_SOCKET:-}" ] &&
+   command -v tmux >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+  cat > "$dir/tmux.py" <<'BOX_TMUX'
+@TMUX_BRIDGE@
+BOX_TMUX
+  python3 "$dir/tmux.py" "$tmux_session" 3>&- </dev/null >/dev/null &
+  tmux_pid=$!
+fi
 echo ready
 
 # How long box has been silent is counted in turns of this loop, about two

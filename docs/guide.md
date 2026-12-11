@@ -302,6 +302,11 @@ too old), and `~/.local/bin` on the PATH, where Debian and Ubuntu put it once
 the directory exists. A pane opened before that
 directory existed has to be opened again.
 
+For a headless target with Python 3, programs such as fx can also paste PNGs
+through tmux using OSC 5522. The command that runs in the pane can request
+the image with its usual paste shortcut. This works in the tmux session box
+opens, in panes with a free `pipe-pane`.
+
 On a headless Linux machine with Python 3, box provides a private Wayland
 clipboard and advertises it in the SSH session. Codex can read PNG through
 Wayland, and agents such as Qwen Code and Gemini CLI select `wl-paste` based

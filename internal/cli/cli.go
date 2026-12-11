@@ -556,7 +556,12 @@ func (a *App) session(args []string) error {
 	clipboardReady := false
 
 	if machine.Images && a.Images != nil {
-		argv := ssh.Riding(ssh.Paste(machine, a.Getenv("HOME"), paste.Server(secretIdle)))
+		tmuxSession := ""
+		if machine.Multiplexer == config.Auto || machine.Multiplexer == "tmux" {
+			tmuxSession = session
+		}
+
+		argv := ssh.Riding(ssh.Paste(machine, a.Getenv("HOME"), paste.Server(secretIdle, tmuxSession)))
 		if release, err := a.Paste(argv, a.Images, copyText); err == nil {
 			clipboardReady = true
 

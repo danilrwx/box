@@ -17,6 +17,7 @@ package paste_test
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -32,6 +33,7 @@ import (
 	"time"
 
 	"github.com/danilrwx/box/internal/paste"
+	"github.com/danilrwx/box/internal/shell"
 )
 
 // A PNG in name only: what matters is that every byte arrives, the zero and the
@@ -77,6 +79,12 @@ func start(t *testing.T, idle, beat time.Duration) *machine {
 func startOnRuntime(t *testing.T, idle, beat time.Duration, run string) *machine {
 	t.Helper()
 
+	return startClipboard(t, idle, beat, run, "", "")
+}
+
+func startClipboard(t *testing.T, idle, beat time.Duration, run, session, tmuxEnv string) *machine {
+	t.Helper()
+
 	needBash(t)
 
 	m := &machine{
@@ -92,8 +100,9 @@ func startOnRuntime(t *testing.T, idle, beat time.Duration, run string) *machine
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command("bash", "-c", paste.Server(idle))
-	cmd.Env = m.env()
+	cmd := exec.Command("bash", "-c", paste.Server(idle, session))
+
+	cmd.Env = append(m.env(), "TMUX="+tmuxEnv)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -206,6 +215,104 @@ func TestAnImageReachesTheProgramThatAsks(t *testing.T) {
 			t.Fatalf("%s returned %d bytes of %d, %v", tool[0], len(got), len(image), err)
 		}
 	}
+}
+
+func TestTmuxReadsPNGThroughTheBoxClipboard(t *testing.T) {
+	for _, tool := range []string{"tmux", "python3"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("requires %s", tool)
+		}
+	}
+
+	root := t.TempDir()
+	socket := filepath.Join(root, "tmux")
+	tmux := func(args ...string) string {
+		t.Helper()
+
+		out, err := exec.Command("tmux", append([]string{"-S", socket, "-f", "/dev/null"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %s (%v)", args, out, err)
+		}
+
+		return strings.TrimSpace(string(out))
+	}
+	tmux("new-session", "-d", "-s", "work", "sh")
+	t.Cleanup(func() { tmux("kill-server") })
+
+	logged := tmux("display-message", "-p", "-t", "work", "#{pane_id}")
+	logPath := filepath.Join(root, "pane.log")
+	tmux("pipe-pane", "-O", "-t", logged, "cat > "+shell.Quote(logPath))
+
+	m := startClipboard(t, 30*time.Second, time.Second, root, "work", socket+",0,0")
+	m.clipboard.set(image)
+
+	program := `import os, sys, time, tty
+from pathlib import Path
+tty.setraw(0)
+if os.read(0, 1) != b"v":
+    sys.exit(1)
+os.write(1, b"\x1b[?5522$p\x1b]5522;type=read;")
+time.sleep(0.1)
+os.write(1, b"aW1hZ2UvcG5n\x1b\\")
+data = b""
+while b"status=DONE\x1b\\" not in data:
+    data += os.read(0, 8192)
+Path(sys.argv[1]).write_bytes(data)
+time.sleep(20)
+`
+	reply := filepath.Join(root, "reply")
+	pane := tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "work",
+		"python3 -c "+shell.Quote(program)+" "+shell.Quote(reply))
+	wait := func(condition func() bool) {
+		t.Helper()
+
+		for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(25 * time.Millisecond) {
+			if condition() {
+				return
+			}
+		}
+
+		t.Fatal("timed out waiting for tmux clipboard")
+	}
+	wait(func() bool { return tmux("display-message", "-p", "-t", pane, "#{pane_pipe}") == "1" })
+	tmux("send-keys", "-t", pane, "v")
+
+	var response []byte
+
+	wait(func() bool {
+		response, _ = os.ReadFile(reply)
+		return bytes.HasSuffix(response, []byte("\x1b]5522;type=read:status=DONE\x1b\\"))
+	})
+
+	if !bytes.HasPrefix(response, []byte("\x1b[?5522;2$y\x1b]5522;type=read:status=OK\x1b\\")) {
+		t.Fatal("missing clipboard mode report or status")
+	}
+
+	var decoded []byte
+
+	for _, packet := range bytes.Split(response, []byte("\x1b\\")) {
+		data, ok := bytes.CutPrefix(packet, []byte("\x1b]5522;type=read:status=DATA:mime=aW1hZ2UvcG5n;"))
+		if ok {
+			var err error
+
+			decoded, err = base64.StdEncoding.AppendDecode(decoded, data)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	if !bytes.Equal(decoded, image) {
+		t.Fatalf("received %d of %d PNG bytes", len(decoded), len(image))
+	}
+
+	tmux("send-keys", "-t", logged, "echo original-pipe", "Enter")
+	wait(func() bool {
+		data, _ := os.ReadFile(logPath)
+		return bytes.Contains(data, []byte("original-pipe"))
+	})
+	m.hangUp()
+	wait(func() bool { return tmux("display-message", "-p", "-t", pane, "#{pane_pipe}") == "0" })
 }
 
 func TestWaylandTransfersImagesInAndTextOut(t *testing.T) {
@@ -501,7 +608,7 @@ func TestAnOldBashIsRefused(t *testing.T) {
 		t.Skip("no bash")
 	}
 
-	script := strings.Replace(paste.Server(time.Second), `"${BASH_VERSINFO[0]}" -lt 4`, `3 -lt 4`, 1)
+	script := strings.Replace(paste.Server(time.Second, ""), `"${BASH_VERSINFO[0]}" -lt 4`, `3 -lt 4`, 1)
 
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Env = []string{"HOME=" + t.TempDir(), "XDG_RUNTIME_DIR=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
@@ -527,7 +634,7 @@ func TestTheUsersOwnToolIsLeftAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command("bash", "-c", paste.Server(time.Second))
+	cmd := exec.Command("bash", "-c", paste.Server(time.Second, ""))
 	cmd.Env = []string{"HOME=" + home, "XDG_RUNTIME_DIR=" + t.TempDir(), "PATH=" + os.Getenv("PATH")}
 	cmd.Stdin = strings.NewReader("")
 
