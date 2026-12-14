@@ -38,7 +38,7 @@ func TestTheImageChannelRecoversAfterASilentHelper(t *testing.T) {
 	// silent without closing. The third answers heartbeats.
 	const helper = `
 printf 'start\n' >> "$1"
-case $(wc -l < "$1") in
+case $(awk 'END { print NR }' "$1") in
   1) echo "not ready yet" >&2; exit 1 ;;
   2) echo ready; while IFS= read -r line; do :; done ;;
   *) echo ready; while IFS= read -r line; do echo pong; done ;;

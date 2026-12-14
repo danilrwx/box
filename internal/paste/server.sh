@@ -103,12 +103,15 @@ while :; do
     [ -z "$ping" ] || exit 1
     pong
   done
-  [ "$((SECONDS - last_ping))" -lt "$idle" ] || exit 0
+  # SECONDS rounds to whole seconds. A heartbeat just before the tick must
+  # still get the full idle interval.
+  [ "$((SECONDS - last_ping))" -le "$idle" ] || exit 0
   if "$wayland_ready"; then
     kill -0 "$wayland_pid" 2>/dev/null && [ -S "$dir/wayland" ] || exit 1
   fi
 
-  if IFS= read -r -t 2 asked <&3; then
+  # Check stdin for heartbeats even if no shim sends a request.
+  if IFS= read -r -t 0.2 asked <&3; then
     id=${asked%% *}
     question=${asked#* }
     if [ "$question" = copy ]; then

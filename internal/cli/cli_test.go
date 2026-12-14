@@ -1171,6 +1171,7 @@ func TestOpenReceivedFiles(t *testing.T) {
 			w := newWorld(t, "targets: {server: "+tc.config+"}")
 
 			var saveCalled, openCalled bool
+
 			w.app.Open = func(string) {}
 			w.app.File = func(name string, _ io.Reader) string {
 				saveCalled = true
@@ -1178,6 +1179,7 @@ func TestOpenReceivedFiles(t *testing.T) {
 			}
 			w.app.OpenFile = func(path string) error {
 				openCalled = true
+
 				if !saveCalled || path != tc.saved {
 					t.Errorf("opened %q, want saved path %q", path, tc.saved)
 				}
