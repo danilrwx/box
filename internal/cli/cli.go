@@ -74,20 +74,25 @@ type App struct {
 	// whether it is, open opens it, and may ask for a key or a password.
 	Reach func(check, open []string) error
 	// Paste runs the machine's end of the image channel with the command argv
-	// and answers it from images until release is called.
+	// and answers it from images until release is called. A startup error can
+	// accompany a release function when retries are scheduled.
 	Paste func(argv []string, images paste.Clipboard, copyText func([]byte) bool) (release func(), err error)
 	// Images reads the image on this computer's clipboard; nil when it cannot.
 	Images paste.Clipboard
 	// Notify runs the machine's end of the channel home with the command argv
-	// and does what it asks of home until release is called.
+	// and does what it asks of home until release is called. A startup error can
+	// accompany a release function when retries are scheduled.
 	Notify func(argv []string, home notify.Home) (release func(), err error)
 	// Show puts a notification of the target on this computer's screen; nil
 	// when it cannot.
 	Show func(target string, notice notify.Notice)
 	// Open opens a web address in this computer's browser; nil when it cannot.
 	Open func(address string)
-	// File saves a media file that the machine sent.
-	File func(name string, content io.Reader)
+	// File saves a media file that the machine sent and returns its local path.
+	// It returns an empty path if the file could not be saved.
+	File func(name string, content io.Reader) string
+	// OpenFile opens a saved file in this computer's viewer.
+	OpenFile func(path string) error
 	// Probe runs the command argv for its exit code.
 	Probe func(argv []string) error
 	// Password asks for a line in the terminal without showing it.
@@ -121,6 +126,7 @@ func Main() int {
 		Show:     shower(runtime.GOOS, exec.LookPath),
 		Open:     browser(runtime.GOOS, exec.LookPath),
 		File:     mediaReceiver(os.UserCacheDir, os.Stderr),
+		OpenFile: desktopOpener(runtime.GOOS, exec.LookPath),
 		Mkdir:    func(path string) error { return os.MkdirAll(path, 0o700) },
 		Probe:    probe,
 		Password: password,
@@ -553,20 +559,21 @@ func (a *App) session(args []string) error {
 		copyText = a.copier()
 	}
 
-	clipboardReady := false
-
-	if machine.Images && a.Images != nil {
+	clipboardEnabled := machine.Images && a.Images != nil
+	if clipboardEnabled {
 		tmuxSession := ""
 		if machine.Multiplexer == config.Auto || machine.Multiplexer == "tmux" {
 			tmuxSession = session
 		}
 
 		argv := ssh.Riding(ssh.Paste(machine, a.Getenv("HOME"), paste.Server(secretIdle, tmuxSession)))
-		if release, err := a.Paste(argv, a.Images, copyText); err == nil {
-			clipboardReady = true
 
+		release, err := a.Paste(argv, a.Images, copyText)
+		if release != nil {
 			defer release()
-		} else {
+		}
+
+		if err != nil {
 			a.beside(machine, "images from the clipboard", err)
 		}
 	}
@@ -591,8 +598,17 @@ func (a *App) session(args []string) error {
 		}
 	}
 
-	if machine.ReceiveFiles {
-		home.File = a.File
+	if machine.ReceiveFiles && a.File != nil {
+		home.File = func(name string, content io.Reader) {
+			path := a.File(name, content)
+			if path == "" || !machine.OpenFiles || a.OpenFile == nil {
+				return
+			}
+
+			if err := a.OpenFile(path); err != nil {
+				fmt.Fprintf(a.Stderr, "box: could not open %q: %v\r\n", path, err)
+			}
+		}
 	}
 
 	if machine.Open && a.Open != nil {
@@ -628,14 +644,18 @@ func (a *App) session(args []string) error {
 
 	if home.Show != nil || home.Open != nil || home.File != nil {
 		argv := ssh.Riding(ssh.Notify(machine, a.Getenv("HOME"), notify.Server(secretIdle, home.Show != nil, home.Open != nil, home.File != nil)))
-		if release, err := a.Notify(argv, home); err == nil {
+
+		release, err := a.Notify(argv, home)
+		if release != nil {
 			defer release()
-		} else {
+		}
+
+		if err != nil {
 			a.beside(machine, "notifications and opening", err)
 		}
 	}
 
-	a.code, err = a.Attach(ssh.Attach(machine, a.Getenv("HOME"), session, clipboardReady), copyText)
+	a.code, err = a.Attach(ssh.Attach(machine, a.Getenv("HOME"), session, clipboardEnabled, home.Open != nil), copyText)
 
 	return err
 }

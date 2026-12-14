@@ -142,7 +142,7 @@ func startClipboard(t *testing.T, idle, beat time.Duration, run, session, tmuxEn
 		_ = paste.Serve(questions, stdin, m.clipboard, func(data []byte) bool {
 			m.copied <- data
 			return true
-		}, beat)
+		}, nil, beat)
 		_ = cmd.Wait()
 
 		close(m.gone)
@@ -723,7 +723,7 @@ func TestServeAnswersOnlyWhatItKnows(t *testing.T) {
 	var out bytes.Buffer
 
 	questions := strings.NewReader("types\nget image/png\nget text/plain\nget image/jpeg\nrm -rf /\n")
-	if err := paste.Serve(questions, &out, &clipboard{image: []byte("PNG")}, nil, time.Hour); err != nil {
+	if err := paste.Serve(questions, &out, &clipboard{image: []byte("PNG")}, nil, nil, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 

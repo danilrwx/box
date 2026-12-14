@@ -32,8 +32,8 @@ import (
 // notifyChannel starts the machine's end of the channel home and does what it
 // asks. The returned function ends it for good.
 func notifyChannel(argv []string, home notify.Home) (func(), error) {
-	return keepChannel(argv, func(c *channel) {
-		_ = notify.Serve(c.questions, c.stdin, home, secretIdle/3)
+	return keepChannel(argv, channelRetry, channelIdle, func(c *channel) {
+		_ = notify.Serve(c.questions, c.stdin, home, c.pong, channelBeat)
 	})
 }
 
@@ -53,20 +53,30 @@ func opening(goos string, lookPath func(string) (string, error), what string) []
 	return []string{name, what}
 }
 
+// desktopOpener opens web addresses and local files with the system opener.
+func desktopOpener(goos string, lookPath func(string) (string, error)) func(string) error {
+	return func(target string) error {
+		argv := opening(goos, lookPath, target)
+		if argv == nil {
+			return errors.New("system opener unavailable")
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		return exec.CommandContext(ctx, argv[0], argv[1:]...).Run()
+	}
+}
+
 // browser opens web addresses on this computer, or is nil where it cannot.
 func browser(goos string, lookPath func(string) (string, error)) func(string) {
 	if opening(goos, lookPath, "") == nil {
 		return nil
 	}
 
-	return func(address string) {
-		argv := opening(goos, lookPath, address)
+	open := desktopOpener(goos, lookPath)
 
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-
-		_ = exec.CommandContext(ctx, argv[0], argv[1:]...).Run()
-	}
+	return func(address string) { _ = open(address) }
 }
 
 // opened is how long a file the machine sent is kept here: long enough to look
@@ -74,7 +84,7 @@ func browser(goos string, lookPath func(string) (string, error)) func(string) {
 const opened = 24 * time.Hour
 
 // mediaReceiver saves incoming files and tells the user where to find them.
-func mediaReceiver(cacheDir func() (string, error), stderr io.Writer) func(string, io.Reader) {
+func mediaReceiver(cacheDir func() (string, error), stderr io.Writer) func(string, io.Reader) string {
 	cache, err := cacheDir()
 	if err != nil {
 		return nil
@@ -82,14 +92,16 @@ func mediaReceiver(cacheDir func() (string, error), stderr io.Writer) func(strin
 
 	dir := filepath.Join(cache, "box", "opened")
 
-	return func(name string, content io.Reader) {
+	return func(name string, content io.Reader) string {
 		path, err := keepFile(dir, name, content, time.Now())
 		if err != nil {
 			fmt.Fprintf(stderr, "box: could not save %q: %v\r\n", name, err)
-			return
+			return ""
 		}
 
 		fmt.Fprintf(stderr, "box: saved %q\r\n", path)
+
+		return path
 	}
 }
 

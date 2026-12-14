@@ -76,8 +76,8 @@ const maxCopyBytes = 8 << 20
 
 // Serve answers the machine's requests until its end closes. Copy requests
 // carry bytes after the header. Image requests receive "SIZE\n" and the image
-// bytes. Empty lines from box keep the machine's end alive.
-func Serve(in io.Reader, out io.Writer, clipboard Clipboard, copyText func([]byte) bool, beat time.Duration) error {
+// bytes. The machine acknowledges each heartbeat with a pong.
+func Serve(in io.Reader, out io.Writer, clipboard Clipboard, copyText func([]byte) bool, pong func(), beat time.Duration) error {
 	var mu sync.Mutex // an answer and a heartbeat must not interleave
 
 	done := make(chan struct{})
@@ -115,6 +115,14 @@ func Serve(in io.Reader, out io.Writer, clipboard Clipboard, copyText func([]byt
 		}
 
 		question := strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r")
+		if question == "pong" {
+			if pong != nil {
+				pong()
+			}
+
+			continue
+		}
+
 		if length, ok := strings.CutPrefix(question, "copy "); ok {
 			size, err := strconv.Atoi(length)
 			if err != nil || size < 0 || size > maxCopyBytes {

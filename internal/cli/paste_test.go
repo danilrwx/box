@@ -18,58 +18,75 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/danilrwx/box/internal/paste"
 )
 
 type blank struct{}
 
 func (blank) Image() []byte { return nil }
 
-// A laptop sleeps, a machine restarts: the machine's end of the image channel
-// goes while the session stays. box starts it again, and stops when told to.
-func TestTheImageChannelIsStartedAgain(t *testing.T) {
-	pasteRetry = 20 * time.Millisecond
+func TestTheImageChannelRecoversAfterASilentHelper(t *testing.T) {
+	const idle = 160 * time.Millisecond
 
 	starts := filepath.Join(t.TempDir(), "starts")
-	count := func() int {
-		log, _ := os.ReadFile(starts)
 
-		return strings.Count(string(log), "\n")
+	// The first attempt fails. The second acknowledges startup, then goes
+	// silent without closing. The third answers heartbeats.
+	const helper = `
+printf 'start\n' >> "$1"
+case $(wc -l < "$1") in
+  1) echo "not ready yet" >&2; exit 1 ;;
+  2) echo ready; while IFS= read -r line; do :; done ;;
+  *) echo ready; while IFS= read -r line; do echo pong; done ;;
+esac
+`
+
+	var pongs atomic.Int32
+
+	release, err := keepChannel([]string{"sh", "-c", helper, "helper", starts}, 15*time.Millisecond, idle, func(c *channel) {
+		_ = paste.Serve(c.questions, c.stdin, blank{}, nil, func() {
+			c.pong()
+			pongs.Add(1)
+		}, 15*time.Millisecond)
+	})
+	defer release()
+
+	if err == nil || !strings.Contains(err.Error(), "not ready yet") {
+		t.Fatalf("startup error = %v", err)
 	}
 
-	// An end that comes up, says it is ready, and is gone at once.
-	release, err := pasteChannel([]string{"sh", "-c", `echo start >> "$0"; echo ready`, starts}, blank{}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for range 200 {
-		if count() >= 3 {
-			break
-		}
-
+	deadline := time.Now().Add(5 * time.Second)
+	for pongs.Load() == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	if count() < 3 {
-		t.Fatalf("started %d times; it should keep coming back", count())
+	if pongs.Load() == 0 {
+		t.Fatal("the channel did not recover")
+	}
+
+	time.Sleep(2 * idle)
+
+	if log, _ := os.ReadFile(starts); strings.Count(string(log), "start") != 3 {
+		t.Fatalf("healthy helper was replaced: %q", log)
 	}
 
 	release()
+	time.Sleep(2 * idle)
 
-	after := count()
-
-	time.Sleep(150 * time.Millisecond)
-
-	if count() != after {
-		t.Errorf("started again after the session ended: %d, then %d", after, count())
+	if log, _ := os.ReadFile(starts); strings.Count(string(log), "start") != 3 {
+		t.Fatalf("helper was started after release: %q", log)
 	}
 }
 
 // An end that cannot start at all is said so, once, when the session opens.
 func TestAnImageChannelThatCannotStart(t *testing.T) {
-	_, err := pasteChannel([]string{"sh", "-c", `echo "no bash here" >&2; exit 1`}, blank{}, nil)
+	release, err := pasteChannel([]string{"sh", "-c", `echo "no bash here" >&2; exit 1`}, blank{}, nil)
+	defer release()
+
 	if err == nil || !strings.Contains(err.Error(), "no bash here") {
 		t.Errorf("pasteChannel = %v", err)
 	}

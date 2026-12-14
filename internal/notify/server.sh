@@ -47,6 +47,7 @@ done
 
 # Read-write: the pipe then has a reader whether or not a shim is writing.
 exec 3<>"$dir/req"
+ln -sfn "$dir" "$run/notify"
 echo ready
 
 # What was said while nobody was here, kept by the shim: how many, and the last
@@ -60,8 +61,6 @@ if [ -s "$kept" ] && mv "$kept" "$dir/kept" 2>/dev/null; then
   rm -f "$dir/kept"
 fi
 
-# From here on the shims may write.
-ln -sfn "$dir" "$run/notify"
 
 # send FILE: its size and name on a line, then exactly that many bytes, whatever
 # becomes of the file meanwhile: box counts them.
@@ -73,28 +72,25 @@ send() {
   { cat -- "$1"; head -c "$size" /dev/zero; } 2>/dev/null | head -c "$size"
 }
 
-# How long box has been silent is counted in turns of this loop, about two
-# seconds each, and not read off the clock: a laptop that slept wakes with the
-# clock hours ahead, and nobody was silent for those hours.
+# Poll the heartbeat on every pass, including while requests keep arriving.
 idle=@IDLE@
-quiet=0
+last_ping=$SECONDS
 while :; do
+  while :; do
+    status=0
+    IFS= read -r -t 0.05 ping || status=$?
+    [ "$status" -gt 128 ] && break
+    [ "$status" = 0 ] || exit 0
+    [ -z "$ping" ] || continue
+    printf 'pong\n'
+    last_ping=$SECONDS
+  done
+  [ "$((SECONDS - last_ping))" -lt "$idle" ] || exit 0
+
   if IFS= read -r -t 2 said <&3; then
     case $said in
       'file '*) send "${said#file }" ;;
       *) printf '%s\n' "$said" ;;
     esac
-    continue
   fi
-
-  # Nothing was said. Is box still there?
-  quiet=$((quiet + 2))
-  while :; do
-    status=0
-    IFS= read -r -t 0.05 _ || status=$?
-    [ "$status" = 0 ] || break
-    quiet=0
-  done
-  [ "$status" -gt 128 ] || exit 0
-  [ "$quiet" -lt "$idle" ] || exit 0
 done

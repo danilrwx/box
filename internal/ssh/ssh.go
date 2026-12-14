@@ -69,18 +69,18 @@ func command(m config.Machine, home string, terminal bool, line string) []string
 
 // Attach is the command line for an interactive session called session; the
 // name is empty where the machine's sessions have none.
-func Attach(m config.Machine, home, session string, clipboard bool) []string {
-	return command(m, home, true, sessionCommand(m, session, clipboard))
+func Attach(m config.Machine, home, session string, clipboard, browser bool) []string {
+	return command(m, home, true, sessionCommand(m, session, clipboard, browser))
 }
 
 // SessionCommand is the line the machine's shell runs to open the session: the
 // multiplexer attaching to it or creating it, or a login shell. Empty when ssh's
 // own login shell is all that is wanted.
 func SessionCommand(m config.Machine, session string) string {
-	return sessionCommand(m, session, false)
+	return sessionCommand(m, session, false, false)
 }
 
-func sessionCommand(m config.Machine, session string, clipboard bool) string {
+func sessionCommand(m config.Machine, session string, clipboard, browser bool) string {
 	const login = `exec "${SHELL:-sh}" -l`
 
 	name := shell.Quote(session)
@@ -88,7 +88,7 @@ func sessionCommand(m config.Machine, session string, clipboard bool) string {
 	var line string
 
 	tmux := "exec tmux new-session -A -s " + name
-	if clipboard {
+	if clipboard || browser {
 		tmux = "box_tmux " + name
 	}
 
@@ -102,7 +102,7 @@ func sessionCommand(m config.Machine, session string, clipboard bool) string {
 	case config.Custom:
 		line = strings.ReplaceAll(m.Attach, "{session}", name)
 	case config.None:
-		if m.Dir == "" && !clipboard {
+		if m.Dir == "" && !clipboard && !browser {
 			return ""
 		}
 
@@ -117,8 +117,16 @@ func sessionCommand(m config.Machine, session string, clipboard bool) string {
 		line = "cd " + shell.QuoteHome(m.Dir) + "; " + line
 	}
 
+	if clipboard || browser {
+		line = desktopTmux + line
+	}
+
 	if clipboard {
 		line = clipboardSession + line
+	}
+
+	if browser {
+		line = browserSession + line
 	}
 
 	return line
@@ -129,14 +137,35 @@ func sessionCommand(m config.Machine, session string, clipboard bool) string {
 const clipboardSession = `box_clipboard=
 if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}${WAYLAND_SOCKET:-}" ]; then
   box_socket=${XDG_RUNTIME_DIR:-/dev/shm}/box/clip/wayland
-  if [ -S "$box_socket" ]; then
+  if [ -S "$box_socket" ] || { [ "$(uname -s)" = Linux ] && command -v python3 >/dev/null 2>&1; }; then
     box_clipboard=$box_socket
     export WAYLAND_DISPLAY="$box_socket" XDG_SESSION_TYPE=wayland
   fi
 fi
-box_tmux() {
-  if [ -n "$box_clipboard" ]; then
-    if tmux has-session -t "=$1" 2>/dev/null; then
+`
+
+// Programs that explicitly select a browser can call the box opener in a
+// headless session. Preserve the user's browser and real graphical displays.
+const browserSession = `box_browser=
+box_display=${WAYLAND_DISPLAY:-}
+case "$box_display" in "${XDG_RUNTIME_DIR:-/dev/shm}/box/clip/wayland") box_display= ;; esac
+if [ -z "${BROWSER+x}${DISPLAY:-}${WAYLAND_SOCKET:-}$box_display" ]; then
+  box_browser=xdg-open
+  export BROWSER="$box_browser"
+fi
+`
+
+const desktopTmux = `box_tmux() {
+  if [ -n "${box_browser:-}" ]; then
+    case "$(tmux show-environment -g BROWSER 2>/dev/null)" in
+      BROWSER=*|-BROWSER) box_browser= ;;
+    esac
+  fi
+  if [ -z "${box_clipboard:-}${box_browser:-}" ]; then
+    exec tmux new-session -A -s "$1"
+  fi
+  if tmux has-session -t "=$1" 2>/dev/null; then
+    if [ -n "${box_clipboard:-}" ]; then
       case "$(tmux show-environment -t "=$1" WAYLAND_DISPLAY 2>/dev/null)" in
         WAYLAND_DISPLAY=?*) ;;
         *)
@@ -145,11 +174,22 @@ box_tmux() {
             *) tmux set-environment -t "=$1" WAYLAND_DISPLAY "$box_clipboard" \; set-environment -t "=$1" XDG_SESSION_TYPE wayland ;;
           esac ;;
       esac
-    else
-      exec tmux new-session -A -s "$1" -e "WAYLAND_DISPLAY=$box_clipboard" -e XDG_SESSION_TYPE=wayland
+    fi
+    if [ -n "${box_browser:-}" ]; then
+      case "$(tmux show-environment -t "=$1" BROWSER 2>/dev/null)" in
+        BROWSER=*|-BROWSER) ;;
+        *) tmux set-environment -t "=$1" BROWSER "$box_browser" ;;
+      esac
+    fi
+  else
+    if [ -n "${box_clipboard:-}" ]; then
+      set -- "$@" -e "WAYLAND_DISPLAY=$box_clipboard" -e XDG_SESSION_TYPE=wayland
+    fi
+    if [ -n "${box_browser:-}" ]; then
+      set -- "$@" -e "BROWSER=$box_browser"
     fi
   fi
-  exec tmux new-session -A -s "$1"
+  exec tmux new-session -A -s "$@"
 }
 `
 

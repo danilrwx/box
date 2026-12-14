@@ -3,7 +3,7 @@
 # called reply.ID; we carry the question to box and the answer back. A copy
 # request carries a file named copy.ID from the Wayland reader back to box.
 # Standard output takes questions to box; standard input brings "SIZE\n" and
-# that many bytes back, and an empty line now and then to say box is alive.
+# that many bytes back. A blank heartbeat gets a pong on standard output.
 set -eu
 umask 077
 
@@ -84,12 +84,30 @@ BOX_TMUX
 fi
 echo ready
 
-# How long box has been silent is counted in turns of this loop, about two
-# seconds each, and not read off the clock: a laptop that slept wakes with the
-# clock hours ahead, and nobody was silent for those hours.
 idle=@IDLE@
-quiet=0
+last_ping=$SECONDS
+wayland_ready=false
+[ ! -S "$dir/wayland" ] || wayland_ready=true
+
+pong() {
+  printf 'pong\n'
+  last_ping=$SECONDS
+}
+
 while :; do
+  while :; do
+    status=0
+    IFS= read -r -t 0.05 ping || status=$?
+    [ "$status" -gt 128 ] && break
+    [ "$status" = 0 ] || exit 0
+    [ -z "$ping" ] || exit 1
+    pong
+  done
+  [ "$((SECONDS - last_ping))" -lt "$idle" ] || exit 0
+  if "$wayland_ready"; then
+    kill -0 "$wayland_pid" 2>/dev/null && [ -S "$dir/wayland" ] || exit 1
+  fi
+
   if IFS= read -r -t 2 asked <&3; then
     id=${asked%% *}
     question=${asked#* }
@@ -102,29 +120,20 @@ while :; do
         cat "$path"
         rm -f "$path"
       fi
-      quiet=0
       continue
     fi
     case $id in ''|*[!0-9]*) continue ;; esac
     printf '%s\n' "$question"
-    size=
-    while IFS= read -r size; do [ -z "$size" ] || break; done
-    [ -n "$size" ] || exit 0
-    # Whole or not at all: the shim takes the file the moment it has its name.
+    while :; do
+      IFS= read -r -t "$idle" size || exit 0
+      [ -z "$size" ] || break
+      pong
+    done
+    case $size in *[!0-9]*) exit 1 ;; esac
+    # The shim takes the file as soon as it has its name. TCP can close during
+    # the transfer, and head treats a short read at EOF as success.
     head -c "$size" > "$dir/reply.$id.new"
+    [ "$(wc -c < "$dir/reply.$id.new")" -eq "$size" ] || exit 0
     mv "$dir/reply.$id.new" "$dir/reply.$id"
-    quiet=0
-    continue
   fi
-
-  # Nothing was asked. Is box still there?
-  quiet=$((quiet + 2))
-  while :; do
-    status=0
-    IFS= read -r -t 0.05 _ || status=$?
-    [ "$status" = 0 ] || break
-    quiet=0
-  done
-  [ "$status" -gt 128 ] || exit 0
-  [ "$quiet" -lt "$idle" ] || exit 0
 done

@@ -132,7 +132,7 @@ on a machine that already has them. The [guide](docs/guide.md) has every key.
 | **The clipboard** | What a program on the machine copies is put on your clipboard by box itself, so the terminal does not have to understand. `something \| xclip` on the machine works too. Enable it with `clipboard_write: true` for a trusted target. |
 | **Screenshots** | A program that asks `xclip` or `wl-paste` for an image gets the one on your clipboard. Enable image access with `images: true` for a trusted target. |
 | **Notifications** | `notify-send` on the machine shows on your screen, under the target's name. Enable it with `notifications: true`. |
-| **Opening** | With `open: true`, `xdg-open` on the machine opens a web address in your browser. `receive_files: true` lets the machine send media files for you to open. |
+| **Opening** | With `open: true`, `xdg-open` on the machine opens a web address in your browser. `receive_files: true` lets the machine send media files. `open_files: true` also opens them in your local viewer. |
 | **A shared folder** | `share: ~/exchange` keeps a folder the same on both sides while a session is open: put a file in on one, it is on the other. |
 | **Ports** | `ports: [3000]` brings a port of the machine to your `localhost`. A `localhost` page opened from the machine, or a sign-in that comes back to one, can forward its port with `open_ports: true`. |
 | **Files** (`sync`) | Files made on your computer and needed there, an SSH certificate or a list of hosts, are kept the same on the machine while you work. |

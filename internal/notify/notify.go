@@ -179,7 +179,7 @@ const (
 // Serve does what the machine asks of home until its end closes. in carries the
 // machine's lines; out takes an empty line every beat, so that the machine
 // knows box is there.
-func Serve(in io.Reader, out io.Writer, home Home, beat time.Duration) error {
+func Serve(in io.Reader, out io.Writer, home Home, pong func(), beat time.Duration) error {
 	done := make(chan struct{})
 	defer close(done)
 
@@ -243,6 +243,14 @@ func Serve(in io.Reader, out io.Writer, home Home, beat time.Duration) error {
 			if err := deadlines.SetReadDeadline(time.Time{}); err != nil {
 				return err
 			}
+		}
+
+		if line == "pong" {
+			if pong != nil {
+				pong()
+			}
+
+			continue
 		}
 
 		if address, ok := strings.CutPrefix(line, "open "); ok {

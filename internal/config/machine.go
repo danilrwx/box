@@ -64,11 +64,11 @@ type Machine struct {
 	Images bool
 	// Notifications says programs on the machine may show notifications here.
 	Notifications bool
-	// Open says programs on the machine may open web addresses and media
-	// files on this computer.
+	// Open says programs on the machine may open web addresses on this computer.
 	Open           bool
 	OpenPorts      bool
 	ReceiveFiles   bool
+	OpenFiles      bool
 	ClipboardWrite bool
 
 	// Sudo is set when reaching this machine runs a command under sudo on
@@ -589,10 +589,15 @@ func (t Target) finish(m Machine) (Machine, error) {
 	m.Notifications = t.Notifications != nil && *t.Notifications
 	m.Open = t.Open
 	m.OpenPorts = t.OpenPorts
-
 	m.ReceiveFiles = t.ReceiveFiles
+	m.OpenFiles = t.OpenFiles
+
 	if m.OpenPorts && !m.Open {
 		return Machine{}, errors.New("open_ports requires open: true")
+	}
+
+	if m.OpenFiles && !m.ReceiveFiles {
+		return Machine{}, errors.New("open_files requires receive_files: true")
 	}
 
 	switch {

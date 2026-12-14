@@ -361,6 +361,7 @@ targets:
     open: true
     open_ports: true
     receive_files: true
+    open_files: true
 ```
 
 - `open` lets remote programs use `xdg-open` to open HTTP(S) links in your
@@ -371,8 +372,18 @@ targets:
   required forward is unavailable, box blocks the link.
 - `receive_files` lets remote programs use `xdg-open` to send media and PDFs.
   box checks that the file signature matches its extension, saves it in a
-  private cache and prints its path so you can inspect and open it yourself. A file can be up to 32 MiB. The cache holds up to
-  128 MiB and 128 files. box removes files older than a day on the next transfer.
+  private cache and prints its path. A file can be up to 32 MiB. The cache holds
+  up to 128 MiB and 128 files. box removes files older than a day on the next
+  transfer.
+- `open_files` also lets remote programs open those saved files in your local
+  viewer (`open` on macOS, `xdg-open` on Linux). It requires `receive_files: true`.
+  Without it, you open the saved files yourself.
+
+With `open: true`, box sets `BROWSER` to its `xdg-open` script in a new
+headless shell or tmux pane when no browser is configured. Start Codex or
+another command-line tool in that shell so it inherits the setting.
+With an existing pane, use `BROWSER=xdg-open codex` to start Codex with the
+opener for that run.
 
 Programs that already have a graphical display on the machine use its own
 opener. For example, `glab auth login` can open its sign-in page locally with

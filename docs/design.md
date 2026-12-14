@@ -334,7 +334,8 @@ The machine is trusted less than the client.
   process can ask for the current PNG whenever `images: true` is active.
 - `open: true` permits HTTP(S) links. `open_ports: true` also permits automatic
   loopback forwards. `receive_files: true` saves media privately for the user to
-  inspect and open.
+  inspect and open. With `open_files: true`, the client also opens saved media
+  in the local viewer. This requires `receive_files: true`.
 - `agent: true` lets the remote account use the local agent. Confirmation and
   destination restrictions depend on how the identities were loaded. Container
   and pod SSH host keys are checked like other SSH host keys.

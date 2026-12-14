@@ -1136,9 +1136,11 @@ func TestOpeningOnlyForATargetThatMay(t *testing.T) {
 
 	w = newWorld(t, config)
 	w.app.Open = open
-	w.app.File = func(name string, content io.Reader) {
+	w.app.File = func(name string, content io.Reader) string {
 		text, _ := io.ReadAll(content)
 		opened = append(opened, name+": "+string(text))
+
+		return "/cache/" + name
 	}
 
 	if code := w.app.Run([]string{"trusted"}); code != 0 || !reflect.DeepEqual(opened, []string{"https://example.org/", "photo.jpg: pixels"}) {
@@ -1150,6 +1152,55 @@ func TestOpeningOnlyForATargetThatMay(t *testing.T) {
 
 	if code := w.app.Run([]string{"trusted"}); code != 0 || len(w.events) != 1 {
 		t.Errorf("exit %d, events %q", code, w.events)
+	}
+}
+
+func TestOpenReceivedFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name, config, saved, wantError string
+		wantSave, wantOpen, badConfig  bool
+	}{
+		{name: "disabled", config: "{}"},
+		{name: "save only", config: "{receive_files: true, open: true}", saved: "/cache/photo.jpg", wantSave: true},
+		{name: "open saved file", config: "{receive_files: true, open_files: true}", saved: "/cache/photo.jpg", wantSave: true, wantOpen: true},
+		{name: "save failed", config: "{receive_files: true, open_files: true}", wantSave: true},
+		{name: "opener failed", config: "{receive_files: true, open_files: true}", saved: "/cache/photo.jpg", wantSave: true, wantOpen: true, wantError: `could not open "/cache/photo.jpg": no viewer`},
+		{name: "must allow receiving", config: "{open_files: true}", badConfig: true, wantError: "open_files requires receive_files: true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t, "targets: {server: "+tc.config+"}")
+
+			var saveCalled, openCalled bool
+			w.app.Open = func(string) {}
+			w.app.File = func(name string, _ io.Reader) string {
+				saveCalled = true
+				return tc.saved
+			}
+			w.app.OpenFile = func(path string) error {
+				openCalled = true
+				if !saveCalled || path != tc.saved {
+					t.Errorf("opened %q, want saved path %q", path, tc.saved)
+				}
+
+				if tc.wantError != "" {
+					return errors.New("no viewer")
+				}
+
+				return nil
+			}
+
+			if code := w.app.Run([]string{"server"}); (code != 0) != tc.badConfig {
+				t.Errorf("exit %d: %s", code, w.err.String())
+			}
+
+			if saveCalled != tc.wantSave || openCalled != tc.wantOpen {
+				t.Errorf("saved %t, opened %t; want %t, %t", saveCalled, openCalled, tc.wantSave, tc.wantOpen)
+			}
+
+			if tc.wantError != "" && !strings.Contains(w.err.String(), tc.wantError) {
+				t.Errorf("stderr %q, want %q", w.err.String(), tc.wantError)
+			}
+		})
 	}
 }
 

@@ -120,6 +120,7 @@ type Target struct {
 	Open           bool  `yaml:"open"`
 	OpenPorts      bool  `yaml:"open_ports"`
 	ReceiveFiles   bool  `yaml:"receive_files"`
+	OpenFiles      bool  `yaml:"open_files"`
 	// Ports are ports of the machine that answer on this computer's localhost
 	// while a session is open: a number, the same on both sides, or
 	// "here:there".

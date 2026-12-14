@@ -148,10 +148,14 @@ func (m *machine) session(idle time.Duration) (*shown, func()) {
 		m.t.Fatalf("the machine said %q, %v", line, err)
 	}
 
+	if mode, err := os.Stat(filepath.Join(m.run, "box", "notify", "req")); err != nil || mode.Mode()&os.ModeNamedPipe == 0 {
+		m.t.Fatalf("the notification pipe was not available at ready: %v", err)
+	}
+
 	screen, gone := &shown{}, make(chan struct{})
 
 	go func() {
-		_ = notify.Serve(lines, stdin, notify.Home{Show: screen.show, Open: screen.open, File: screen.file}, 100*time.Millisecond)
+		_ = notify.Serve(lines, stdin, notify.Home{Show: screen.show, Open: screen.open, File: screen.file}, nil, 100*time.Millisecond)
 		_ = cmd.Wait()
 
 		close(gone)
@@ -346,7 +350,7 @@ func TestTooManyAtOnceAreToldAsOne(t *testing.T) {
 	lines.WriteString("nonsense\nsay too\tfew\n")
 
 	screen := &shown{}
-	if err := notify.Serve(strings.NewReader(lines.String()), io.Discard, notify.Home{Show: screen.show}, time.Hour); err != nil {
+	if err := notify.Serve(strings.NewReader(lines.String()), io.Discard, notify.Home{Show: screen.show}, nil, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -360,7 +364,7 @@ func TestTooManyAtOnceAreToldAsOne(t *testing.T) {
 	done := make(chan struct{})
 
 	go func() {
-		_ = notify.Serve(in, io.Discard, notify.Home{Show: screen.show}, time.Hour)
+		_ = notify.Serve(in, io.Discard, notify.Home{Show: screen.show}, nil, time.Hour)
 
 		close(done)
 	}()
@@ -387,7 +391,7 @@ func TestWhatTheMachineSaysIsMadeText(t *testing.T) {
 	line := "say loud\t\x1b[31mred\x07\tti\x00tle " + long + "\tbody next\n"
 
 	screen := &shown{}
-	if err := notify.Serve(strings.NewReader(line), io.Discard, notify.Home{Show: screen.show}, time.Hour); err != nil {
+	if err := notify.Serve(strings.NewReader(line), io.Discard, notify.Home{Show: screen.show}, nil, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -476,7 +480,7 @@ func TestOnlyWebAddressesAndNotAFlood(t *testing.T) {
 	}
 
 	screen := &shown{}
-	if err := notify.Serve(strings.NewReader(strings.Join(asked, "\n")+"\n"), io.Discard, notify.Home{Open: screen.open}, time.Hour); err != nil {
+	if err := notify.Serve(strings.NewReader(strings.Join(asked, "\n")+"\n"), io.Discard, notify.Home{Open: screen.open}, nil, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -567,7 +571,7 @@ func TestOnlyMediaIsOpenedWhateverTheMachineSends(t *testing.T) {
 	stream := "file 5 run.command\n12345" + "file 8 ../../.ssh/x.png\n\x89PNG\r\n\x1a\n" + "file 2 page.html\n<>" + "say normal\t\tstill here\t\n"
 
 	screen := &shown{}
-	if err := notify.Serve(strings.NewReader(stream), io.Discard, notify.Home{Show: screen.show, File: screen.file}, time.Hour); err != nil {
+	if err := notify.Serve(strings.NewReader(stream), io.Discard, notify.Home{Show: screen.show, File: screen.file}, nil, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -577,7 +581,7 @@ func TestOnlyMediaIsOpenedWhateverTheMachineSends(t *testing.T) {
 	}
 
 	for _, header := range []string{"file -1 a.png\n", "file many a.png\n", "file 99999999999999 a.png\n"} {
-		if err := notify.Serve(strings.NewReader(header+"say normal\t\tlost\t\n"), io.Discard, notify.Home{Show: screen.show, File: screen.file}, time.Hour); err == nil {
+		if err := notify.Serve(strings.NewReader(header+"say normal\t\tlost\t\n"), io.Discard, notify.Home{Show: screen.show, File: screen.file}, nil, time.Hour); err == nil {
 			t.Errorf("%q was read on from", header)
 		}
 	}
@@ -600,7 +604,7 @@ func TestIncompleteFramesAreRejected(t *testing.T) {
 		strings.Repeat("x", 4096) + "\n",
 		"file 8 photo.png\nshort",
 	} {
-		if err := notify.Serve(strings.NewReader(input), io.Discard, notify.Home{}, time.Hour); err == nil {
+		if err := notify.Serve(strings.NewReader(input), io.Discard, notify.Home{}, nil, time.Hour); err == nil {
 			t.Error("accepted an invalid frame")
 		}
 	}
@@ -610,7 +614,7 @@ func TestMediaNeedsASignatureMatchingItsName(t *testing.T) {
 	input := "file 10 picture.png\nplain text"
 
 	home := notify.Home{File: func(_ string, _ io.Reader) { t.Error("received a file with the wrong signature") }}
-	if err := notify.Serve(strings.NewReader(input), io.Discard, home, time.Hour); err != nil {
+	if err := notify.Serve(strings.NewReader(input), io.Discard, home, nil, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 }

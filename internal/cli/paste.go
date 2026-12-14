@@ -17,6 +17,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -26,14 +27,18 @@ import (
 	"github.com/danilrwx/box/internal/paste"
 )
 
-// pasteRetry is how long box waits before it starts the machine's end again.
-var pasteRetry = 3 * time.Second
+const (
+	channelRetry = 3 * time.Second
+	channelBeat  = secretIdle / 3
+	channelIdle  = 4 * channelBeat
+)
 
 // channel is one run of the machine's end.
 type channel struct {
 	cmd       *exec.Cmd
 	stdin     io.WriteCloser
 	questions *channelReader
+	pongs     chan struct{}
 }
 
 type channelReader struct {
@@ -45,7 +50,7 @@ func (r *channelReader) SetReadDeadline(deadline time.Time) error {
 	return r.stream.SetReadDeadline(deadline)
 }
 
-func startChannel(argv []string) (*channel, error) {
+func startChannel(ctx context.Context, argv []string) (*channel, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 
 	stdin, err := cmd.StdinPipe()
@@ -66,6 +71,9 @@ func startChannel(argv []string) (*channel, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+
+	stop := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
+	defer stop()
 
 	stream, ok := stdout.(interface{ SetReadDeadline(time.Time) error })
 	if !ok {
@@ -94,7 +102,7 @@ func startChannel(argv []string) (*channel, error) {
 		return nil, fmt.Errorf("%q", firstLine(complaint.String(), "the machine did not start its end"))
 	}
 
-	return &channel{cmd: cmd, stdin: stdin, questions: questions}, nil
+	return &channel{cmd: cmd, stdin: stdin, questions: questions, pongs: make(chan struct{}, 1)}, nil
 }
 
 func (c *channel) close() {
@@ -105,61 +113,78 @@ func (c *channel) close() {
 	_ = c.cmd.Wait()
 }
 
+// pong records a reply without blocking the channel reader.
+func (c *channel) pong() {
+	select {
+	case c.pongs <- struct{}{}:
+	default:
+	}
+}
+
+// serveUntilIdle supervises a single remote helper.
+func (c *channel) serveUntilIdle(ctx context.Context, idle time.Duration, serve func(*channel)) {
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+
+		serve(c)
+	}()
+
+	timer := time.NewTimer(idle)
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+		case <-served:
+		case <-timer.C:
+		case <-c.pongs:
+			timer.Reset(idle)
+			continue
+		}
+
+		c.close()
+		<-served
+
+		return
+	}
+}
+
 // pasteChannel starts the machine's end of the image channel and answers it
 // from images. The returned function ends it for good.
 func pasteChannel(argv []string, images paste.Clipboard, copyText func([]byte) bool) (func(), error) {
-	return keepChannel(argv, func(c *channel) {
-		_ = paste.Serve(c.questions, c.stdin, images, copyText, secretIdle/3)
+	return keepChannel(argv, channelRetry, channelIdle, func(c *channel) {
+		_ = paste.Serve(c.questions, c.stdin, images, copyText, c.pong, channelBeat)
 	})
 }
 
-// keepChannel starts the machine's end of a channel and serves it. If that end
-// goes while the session lasts (the machine was restarted, the link broke for
-// a while) it is started again. The returned function ends it for good.
-func keepChannel(argv []string, serve func(*channel)) (func(), error) {
-	current, err := startChannel(argv)
-	if err != nil {
-		return nil, err
-	}
-
-	stop, stopped := make(chan struct{}), make(chan struct{})
+// keepChannel retries even when the first startup failed. The caller reports
+// that error and releases the supervisor when the interactive session ends.
+func keepChannel(argv []string, retry, idle time.Duration, serve func(*channel)) (func(), error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	current, initialErr := startChannel(ctx, argv)
+	stopped := make(chan struct{})
 
 	go func() {
 		defer close(stopped)
 
 		for {
-			served := make(chan struct{})
-
-			go func(c *channel) {
-				defer close(served)
-
-				serve(c)
-			}(current)
+			if current != nil {
+				current.serveUntilIdle(ctx, idle, serve)
+			}
 
 			select {
-			case <-stop:
-				current.close()
-				<-served
-
+			case <-ctx.Done():
 				return
-			case <-served:
-				current.close()
+			case <-time.After(retry):
 			}
 
-			for current = nil; current == nil; {
-				select {
-				case <-stop:
-					return
-				case <-time.After(pasteRetry):
-				}
-
-				current, _ = startChannel(argv)
-			}
+			current, _ = startChannel(ctx, argv)
 		}
 	}()
 
 	return func() {
-		close(stop)
+		cancel()
 		<-stopped
-	}, nil
+	}, initialErr
 }

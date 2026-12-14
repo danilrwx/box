@@ -61,13 +61,90 @@ func TestClipboardSession(t *testing.T) {
 		{"clipboard disabled", false, "", "tty\n\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			argv := ssh.Attach(machine, "/home/d", "work", test.enabled)
+			argv := ssh.Attach(machine, "/home/d", "work", test.enabled, false)
 			cmd := exec.Command("sh", "-c", argv[len(argv)-1])
 			cmd.Env = []string{"XDG_RUNTIME_DIR=" + run, "XDG_SESSION_TYPE=tty", "DISPLAY=" + test.display}
 
 			out, err := cmd.CombinedOutput()
 			if err != nil || string(out) != test.want {
 				t.Fatalf("session reported %q, %v; want %q", out, err, test.want)
+			}
+		})
+	}
+}
+
+func TestBrowserSession(t *testing.T) {
+	home := t.TempDir()
+	machine := config.Machine{
+		Destination: "server",
+		Multiplexer: config.Custom,
+		Attach:      `printf '%s' "${BROWSER:-}"`,
+	}
+
+	for _, test := range []struct {
+		name, display, browser, want string
+		enabled                      bool
+	}{
+		{name: "headless", enabled: true, want: "xdg-open"},
+		{name: "existing browser", enabled: true, browser: "custom-browser", want: "custom-browser"},
+		{name: "graphical session", enabled: true, display: ":1"},
+		{name: "opening disabled"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			argv := ssh.Attach(machine, home, "work", false, test.enabled)
+			cmd := exec.Command("sh", "-c", argv[len(argv)-1])
+
+			cmd.Env = []string{"HOME=" + home, "DISPLAY=" + test.display}
+			if test.browser != "" {
+				cmd.Env = append(cmd.Env, "BROWSER="+test.browser)
+			}
+
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != test.want {
+				t.Fatalf("browser = %q, %v; want %q", out, err, test.want)
+			}
+		})
+	}
+}
+
+func TestBrowserForNewTmuxPanes(t *testing.T) {
+	bin := t.TempDir()
+
+	const tmux = `#!/bin/sh
+case $1 in
+  has-session) exit "$TMUX_HAS_SESSION" ;;
+  show-environment)
+    if [ "$2" = -g ] && [ -n "$TMUX_GLOBAL_BROWSER" ]; then
+      printf 'BROWSER=%s\n' "$TMUX_GLOBAL_BROWSER"
+    elif [ "$4" = BROWSER ] && [ -n "$TMUX_BROWSER" ]; then
+      printf 'BROWSER=%s\n' "$TMUX_BROWSER"
+    fi
+    ;;
+  *) printf '%s\n' "$*" ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(tmux), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	machine := config.Machine{Destination: "server", Multiplexer: "tmux"}
+	argv := ssh.Attach(machine, "/home/d", "work", false, true)
+
+	for _, test := range []struct {
+		name, hasSession, browser, global, want string
+	}{
+		{"new session", "1", "", "", "new-session -A -s work -e BROWSER=xdg-open\n"},
+		{"new panes in an existing session", "0", "", "", "set-environment -t =work BROWSER xdg-open\nnew-session -A -s work\n"},
+		{"browser already set", "0", "custom", "", "new-session -A -s work\n"},
+		{"global browser already set", "1", "", "custom", "new-session -A -s work\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cmd := exec.Command("sh", "-c", argv[len(argv)-1])
+			cmd.Env = []string{"PATH=" + bin, "TMUX_HAS_SESSION=" + test.hasSession, "TMUX_BROWSER=" + test.browser, "TMUX_GLOBAL_BROWSER=" + test.global}
+
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != test.want {
+				t.Fatalf("tmux commands = %q, %v; want %q", out, err, test.want)
 			}
 		})
 	}
@@ -108,7 +185,7 @@ func TestAttach(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ssh.Attach(tt.machine, "/home/d", tt.session, false); !reflect.DeepEqual(got, tt.want) {
+			if got := ssh.Attach(tt.machine, "/home/d", tt.session, false, false); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("\n got %q\nwant %q", got, tt.want)
 			}
 		})
@@ -245,7 +322,7 @@ func TestInstallPutsAProgram(t *testing.T) {
 }
 
 func TestShellInADirectory(t *testing.T) {
-	got := ssh.Attach(config.Machine{Destination: "server", Multiplexer: config.None, Dir: "~/w"}, "/home/d", "", false)
+	got := ssh.Attach(config.Machine{Destination: "server", Multiplexer: config.None, Dir: "~/w"}, "/home/d", "", false, false)
 
 	want := []string{"ssh", "-t", "server", `cd "$HOME"/'w'; exec "${SHELL:-sh}" -l`}
 	if !reflect.DeepEqual(got, want) {
