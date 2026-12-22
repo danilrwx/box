@@ -121,6 +121,9 @@ type Target struct {
 	OpenPorts      bool  `yaml:"open_ports"`
 	ReceiveFiles   bool  `yaml:"receive_files"`
 	OpenFiles      bool  `yaml:"open_files"`
+	// Drop lets a file dragged onto the terminal be put on the machine: the
+	// path the terminal inserted becomes the path there.
+	Drop bool `yaml:"drop"`
 	// Ports are ports of the machine that answer on this computer's localhost
 	// while a session is open: a number, the same on both sides, or
 	// "here:there".

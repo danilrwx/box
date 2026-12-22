@@ -205,6 +205,7 @@ is not needed.
 |---|---|
 | Clipboard from the machine | OSC 52 caught in the terminal stream; shims for `xclip`, `wl-copy`, `xsel`, `pbcopy` |
 | Images to the machine | scripts named `xclip` and `wl-paste` on the machine ask the client for the image |
+| Files dropped on the terminal | the terminal inserts the local path as a bracketed paste; a filter on the keyboard puts the file on the machine (the shared folder, else `~/.box/incoming`) and rewrites the paste to the path there |
 | Links | a script named `xdg-open` on the machine hands an `http(s)` address to the client, for a target with `open: true`. A `localhost:PORT` address, or one carried along as the place to come back to, gets its port forwarded first with `open_ports: true`. Still to come: `$BROWSER` and `sensible-browser` |
 | Pictures and films from the machine | the same `xdg-open` sends the file to the client, which opens it with its own viewer and keeps it for a day. Only kinds that show: nothing that runs |
 | Ports | from the config (`ports`), over the shared connection, for the length of the session; and for links when `open_ports: true` is set. Still to come: noticing new listening ports on the machine and offering them |
@@ -329,9 +330,10 @@ proxy or model), a proxy through the machine into its network.
 
 The machine is trusted less than the client.
 
-- Clipboard access, notifications, browser opening, media transfers and agent
-  forwarding each require permission in the target configuration. A remote
-  process can ask for the current PNG whenever `images: true` is active.
+- Clipboard access, notifications, browser opening, media transfers, dropping a
+  file on the terminal and agent forwarding each require permission in the
+  target configuration. A remote process can ask for the current PNG whenever
+  `images: true` is active.
 - `open: true` permits HTTP(S) links. `open_ports: true` also permits automatic
   loopback forwards. `receive_files: true` saves media privately for the user to
   inspect and open. With `open_files: true`, the client also opens saved media
@@ -378,6 +380,7 @@ internal/config      the YAML file, the types, a target resolved into a Machine
 internal/ssh         command lines for the system ssh; shell quoting
 internal/term        a command behind a pseudo-terminal of our own
 internal/osc         the stream filter that takes clipboard requests out
+internal/drop        the keyboard filter that puts a dropped file on the machine
 internal/clipboard   this computer's clipboard: text in, an image out
 internal/paste       the image channel: the machine's scripts and box's answers
 internal/version     what the release build stamps in
@@ -424,6 +427,14 @@ Pasting an image on Linux asks the clipboard tools directly:
 So an `xclip` shim that answers `TARGETS` and returns the image makes Ctrl+V with
 a screenshot work on the machine. This code path does not look at
 `SSH_CONNECTION`.
+
+### Bracketed paste passes through tmux
+
+Tried with tmux 3.5a in a pseudo-terminal: a pane that asks for bracketed paste
+makes the tmux client ask the outer terminal for it too (`\x1b[?2004h`), and the
+markers `\x1b[200~` and `\x1b[201~` written to the outer terminal reach the pane
+around the pasted text. A terminal emulator that wraps a dropped path in these
+markers is what the drop filter counts on.
 
 ### Deckhouse Virtualization gives an SSH path
 

@@ -76,6 +76,7 @@ type world struct {
 	out, err bytes.Buffer
 	ssh      [][]string
 	copy     func([]byte) bool
+	typed    func(io.Writer) io.Writer // what stands between the keyboard and the session
 
 	mu     sync.Mutex
 	files  map[string]string // this computer's files, by path
@@ -163,9 +164,10 @@ func newWorld(t *testing.T, configuration string) *world {
 		Getenv:   func(key string) string { return env[key] },
 		LookPath: func(string) (string, error) { return "", errors.New("not installed") },
 		GOOS:     "linux",
-		Attach: func(argv []string, onCopy func([]byte) bool) (int, error) {
+		Attach: func(argv []string, onCopy func([]byte) bool, input func(io.Writer) io.Writer) (int, error) {
 			w.ssh = append(w.ssh, argv)
 			w.copy = onCopy
+			w.typed = input
 			w.events = append(w.events, "session with password "+strconv.Quote(w.env["BOX_SUDO_PASSWORD"]))
 
 			if w.during != nil {
@@ -174,14 +176,14 @@ func newWorld(t *testing.T, configuration string) *world {
 
 			return 0, nil
 		},
-		Push: func(argv []string, content []byte) error {
+		Push: func(argv []string, content []byte) ([]byte, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 
 			command := argv[len(argv)-1]
 			w.pushed = append(w.pushed, command[strings.LastIndex(command, " ")+1:]+" = "+string(content))
 
-			return nil
+			return nil, nil
 		},
 		WriteFile: func(path string, content []byte) error { return os.WriteFile(path, content, 0o600) },
 		ReadFile: func(path string) ([]byte, error) {
@@ -438,6 +440,131 @@ func TestCopyIsDeclinedWithoutAClipboard(t *testing.T) {
 	}
 }
 
+// A file dropped on the terminal: the terminal pastes its local path, box
+// puts the file on the machine and the program reads the path there.
+func TestADroppedFileGoesToTheMachine(t *testing.T) {
+	w := newWorld(t, "targets: {server: {drop: true}, quiet: {}}")
+
+	local := filepath.Join(t.TempDir(), "photo.png")
+	if err := os.WriteFile(local, []byte("pixels"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w.files = map[string]string{local: "pixels"}
+
+	var sent [][]string
+
+	w.app.Push = func(argv []string, content []byte) ([]byte, error) {
+		sent = append(sent, []string{argv[len(argv)-1], string(content)})
+
+		return []byte("/home/u/.box/incoming/photo.png\n"), nil
+	}
+
+	if code := w.app.Run([]string{"server"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	if w.typed == nil {
+		t.Fatal("drop: true left the keyboard as it is")
+	}
+
+	var out bytes.Buffer
+
+	input := w.typed(&out)
+	if _, err := io.WriteString(input, "\x1b[200~"+local+"\x1b[201~"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := out.String(), "\x1b[200~/home/u/.box/incoming/photo.png\x1b[201~"; got != want {
+		t.Errorf("the session read %q, want %q", got, want)
+	}
+
+	if len(sent) != 1 || sent[0][1] != "pixels" || !strings.Contains(sent[0][0], ".box/incoming") || !strings.Contains(sent[0][0], "'photo.png'") {
+		t.Errorf("pushed %q", sent)
+	}
+
+	// The path keeps the name the file has here, and the shared folder is
+	// where it goes when the target has one.
+	w = newWorld(t, "targets: {server: {drop: true, share: ~/exchange}}")
+	w.files = map[string]string{local: "pixels"}
+	w.app.Push = func(argv []string, content []byte) ([]byte, error) {
+		sent = append(sent, []string{argv[len(argv)-1], string(content)})
+
+		return []byte("/home/u/exchange/photo.png\n"), nil
+	}
+
+	if code := w.app.Run([]string{"server"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	out.Reset()
+
+	input = w.typed(&out)
+	if _, err := io.WriteString(input, "\x1b[200~"+local+"\x1b[201~"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := out.String(), "\x1b[200~/home/u/exchange/photo.png\x1b[201~"; got != want {
+		t.Errorf("the session read %q, want %q", got, want)
+	}
+
+	if len(sent) != 2 || !strings.Contains(sent[1][0], `"/'exchange'/"$n"`) {
+		t.Errorf("pushed %q", sent)
+	}
+
+	// A target without the option leaves the keyboard alone.
+	w = newWorld(t, "targets: {quiet: {}}")
+
+	if code := w.app.Run([]string{"quiet"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	if w.typed != nil {
+		t.Error("the keyboard was filtered without drop: true")
+	}
+}
+
+// When the file cannot be put on the machine the paste goes through as it
+// came, and a notification says so.
+func TestADropThatFailsSaysSo(t *testing.T) {
+	w := newWorld(t, "targets: {server: {drop: true}}")
+
+	local := filepath.Join(t.TempDir(), "a.txt")
+	if err := os.WriteFile(local, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w.files = map[string]string{local: "one"}
+	w.app.Push = func([]string, []byte) ([]byte, error) {
+		return nil, errors.New("the connection is gone")
+	}
+
+	var said []string
+
+	w.app.Show = func(target string, notice notify.Notice) {
+		said = append(said, target+": "+notice.Title+": "+notice.Body)
+	}
+
+	if code := w.app.Run([]string{"server"}); code != 0 {
+		t.Fatal(w.err.String())
+	}
+
+	var out bytes.Buffer
+
+	input := w.typed(&out)
+	if _, err := io.WriteString(input, "\x1b[200~"+local+"\x1b[201~"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := out.String(); got != "\x1b[200~"+local+"\x1b[201~" {
+		t.Errorf("the session read %q", got)
+	}
+
+	if len(said) != 1 || !strings.Contains(said[0], "Drop failed") || !strings.Contains(said[0], "the connection is gone") {
+		t.Errorf("said %q", said)
+	}
+}
+
 func TestCompletionOffersTheTargets(t *testing.T) {
 	w := newWorld(t, targets)
 
@@ -661,8 +788,8 @@ targets:
 	w.app.Hold = func([]string, [][]byte) (func(), []int, error) {
 		return nil, nil, errors.New("mux_client_request_session: session request failed: Session open refused by peer")
 	}
-	w.app.Push = func([]string, []byte) error {
-		return errors.New("exit status 255: mux_client_request_session: session request failed: Session open refused by peer")
+	w.app.Push = func([]string, []byte) ([]byte, error) {
+		return nil, errors.New("exit status 255: mux_client_request_session: session request failed: Session open refused by peer")
 	}
 
 	if code := w.app.Run([]string{"server"}); code != 0 || !reflect.DeepEqual(w.events, []string{`session with password ""`}) {

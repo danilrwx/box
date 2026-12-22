@@ -44,12 +44,12 @@ func TestRunWithoutATerminal(t *testing.T) {
 
 	var out bytes.Buffer
 
-	code, err := term.Run(exec.Command("sh", "-c", "echo plain; exit 3"), in, &out, same)
+	code, err := term.Run(exec.Command("sh", "-c", "echo plain; exit 3"), in, &out, same, nil)
 	if err != nil || code != 3 || out.String() != "plain\n" {
 		t.Errorf("Run = %d, %v, %q", code, err, out.String())
 	}
 
-	if _, err := term.Run(exec.Command("/nonexistent/box-test"), in, &out, same); err == nil {
+	if _, err := term.Run(exec.Command("/nonexistent/box-test"), in, &out, same, nil); err == nil {
 		t.Error("a command that cannot start is not an exit code")
 	}
 }
@@ -104,7 +104,7 @@ func TestRunOnATerminal(t *testing.T) {
 
 	cmd := exec.Command("sh", "-c", `stty size; printf 'name? '; read -r name; echo "hello $name"; exit 7`)
 
-	code, err := term.Run(cmd, terminal, locked, func(w io.Writer) io.Writer { return upper{w} })
+	code, err := term.Run(cmd, terminal, locked, func(w io.Writer) io.Writer { return upper{w} }, nil)
 	if err != nil || code != 7 {
 		t.Fatalf("Run = %d, %v", code, err)
 	}
@@ -124,3 +124,57 @@ func TestRunOnATerminal(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// What an input filter writes is what the command reads.
+func TestRunFiltersTheKeyboard(t *testing.T) {
+	keyboard, terminal, err := pty.Open()
+	if err != nil {
+		t.Skipf("no pseudo-terminals here: %v", err)
+	}
+
+	defer keyboard.Close() //nolint:errcheck // a test
+	defer terminal.Close() //nolint:errcheck // a test
+
+	var (
+		screen bytes.Buffer
+		mu     sync.Mutex
+	)
+
+	locked := writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		return screen.Write(p)
+	})
+
+	go func() {
+		for range 200 {
+			mu.Lock()
+			ready := strings.Contains(screen.String(), "NAME?")
+			mu.Unlock()
+
+			if ready {
+				break
+			}
+
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		_, _ = keyboard.WriteString("box\r")
+	}()
+
+	cmd := exec.Command("sh", "-c", `printf 'name? '; read -r name; echo "got $name"; exit 5`)
+	pass := func(w io.Writer) io.Writer { return upper{w} }
+
+	code, err := term.Run(cmd, terminal, locked, same, pass)
+	if err != nil || code != 5 {
+		t.Fatalf("Run = %d, %v", code, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if !strings.Contains(screen.String(), "got BOX") {
+		t.Errorf("the command did not read the filtered keys:\n%q", screen.String())
+	}
+}

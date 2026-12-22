@@ -191,6 +191,7 @@ func TestAttach(t *testing.T) {
 			if len(tt.want) > 3 {
 				tt.want[len(tt.want)-1] = fallback + tt.want[len(tt.want)-1]
 			}
+
 			if got := ssh.Attach(tt.machine, "/home/d", tt.session, false, false); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("\n got %q\nwant %q", got, tt.want)
 			}
@@ -277,6 +278,81 @@ func TestWriteReplacesTheFile(t *testing.T) {
 	}
 }
 
+// What Drop asks the machine to run puts a dropped file under the home and
+// says where: the same path for the same content, another name for another
+// file with the same name, never a copy of a file that is already there.
+func TestDropPutsAFileAndSaysWhere(t *testing.T) {
+	home := t.TempDir()
+	machine := config.Machine{Destination: "server"}
+
+	drop := func(rel, name, content string) (string, error) {
+		t.Helper()
+
+		argv := ssh.Drop(machine, "/home/d", rel, name)
+		if !reflect.DeepEqual(argv[:2], []string{"ssh", "server"}) || len(argv) != 3 {
+			t.Fatalf("argv = %q", argv)
+		}
+
+		cmd := exec.Command("sh", "-c", argv[2])
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		cmd.Stdin = strings.NewReader(content)
+
+		out, err := cmd.CombinedOutput()
+
+		return strings.TrimSuffix(string(out), "\n"), err
+	}
+
+	incoming := filepath.Join(home, ".box", "incoming")
+	report := filepath.Join(incoming, "report.pdf")
+
+	got, err := drop(".box/incoming", "report.pdf", "one")
+	if err != nil || got != report {
+		t.Fatalf("first drop = %q, %v; want %q", got, err, report)
+	}
+
+	if content, err := os.ReadFile(got); err != nil || string(content) != "one" {
+		t.Errorf("the file is %q, %v", content, err)
+	}
+
+	if info, err := os.Stat(got); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the file has mode %v, %v", info.Mode().Perm(), err)
+	}
+
+	if got, err = drop(".box/incoming", "report.pdf", "one"); err != nil || got != report {
+		t.Errorf("the same file again = %q, %v; want %q", got, err, report)
+	}
+
+	second := filepath.Join(incoming, "report-1.pdf")
+	if got, err = drop(".box/incoming", "report.pdf", "two"); err != nil || got != second {
+		t.Errorf("another file with the name = %q, %v; want %q", got, err, second)
+	}
+
+	if content, err := os.ReadFile(second); err != nil || string(content) != "two" {
+		t.Errorf("the second file is %q, %v", content, err)
+	}
+
+	spaced := filepath.Join(incoming, "with space.txt")
+	if got, err = drop(".box/incoming", "with space.txt", "three"); err != nil || got != spaced {
+		t.Errorf("a name with a space = %q, %v; want %q", got, err, spaced)
+	}
+
+	shared := filepath.Join(home, "exchange", "photo.png")
+	if got, err = drop("exchange", "photo.png", "png"); err != nil || got != shared {
+		t.Errorf("into the shared folder = %q, %v; want %q", got, err, shared)
+	}
+
+	entries, err := os.ReadDir(incoming)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".drop-") {
+			t.Errorf("a temporary file is left: %s", entry.Name())
+		}
+	}
+}
+
 // What Install asks the machine to run leaves a program of box's own that can
 // be run, replaces an older one, and leaves someone else's file alone.
 func TestInstallPutsAProgram(t *testing.T) {
@@ -338,18 +414,22 @@ func TestShellInADirectory(t *testing.T) {
 
 func TestTerminalFallback(t *testing.T) {
 	bin := t.TempDir()
+
 	script := "#!/bin/sh\ncase $1 in known|xterm-256color) exit 0;; *) exit 1;; esac\n"
 	if err := os.WriteFile(filepath.Join(bin, "infocmp"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
+
 	machine := config.Machine{Destination: "server", Multiplexer: config.Custom, Attach: `printf '%s' "${TERM:-}"`}
 	line := ssh.Attach(machine, "", "work", false, false)
+
 	for _, test := range []struct{ term, want string }{
 		{"known", "known"}, {"unknown", "xterm-256color"}, {"", ""},
 	} {
 		t.Run(test.term, func(t *testing.T) {
 			cmd := exec.Command("/bin/sh", "-c", line[len(line)-1])
 			cmd.Env = []string{"PATH=" + bin, "TERM=" + test.term}
+
 			out, err := cmd.CombinedOutput()
 			if err != nil || string(out) != test.want {
 				t.Fatalf("TERM = %q, err = %v; want %q", out, err, test.want)

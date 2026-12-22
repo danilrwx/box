@@ -70,6 +70,9 @@ type Machine struct {
 	ReceiveFiles   bool
 	OpenFiles      bool
 	ClipboardWrite bool
+	// Drop says files dragged onto the terminal are put on the machine, and
+	// their paths there are typed instead.
+	Drop bool
 
 	// Sudo is set when reaching this machine runs a command under sudo on
 	// another one: that machine, and how to learn the password there.
@@ -591,6 +594,7 @@ func (t Target) finish(m Machine) (Machine, error) {
 	m.OpenPorts = t.OpenPorts
 	m.ReceiveFiles = t.ReceiveFiles
 	m.OpenFiles = t.OpenFiles
+	m.Drop = t.Drop
 
 	if m.OpenPorts && !m.Open {
 		return Machine{}, errors.New("open_ports requires open: true")

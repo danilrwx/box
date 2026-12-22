@@ -131,6 +131,7 @@ on a machine that already has them. The [guide](docs/guide.md) has every key.
 |---|---|
 | **The clipboard** | What a program on the machine copies is put on your clipboard by box itself, so the terminal does not have to understand. `something \| xclip` on the machine works too. Enable it with `clipboard_write: true` for a trusted target. |
 | **Screenshots** | A program that asks `xclip` or `wl-paste` for an image gets the one on your clipboard. Enable image access with `images: true` for a trusted target. |
+| **Dropping a file** | With `drop: true`, a file dragged onto the terminal is put on the machine, and the path the terminal inserted becomes the path there: an agent opens the file itself. |
 | **Notifications** | `notify-send` on the machine shows on your screen, under the target's name. Enable it with `notifications: true`. |
 | **Opening** | With `open: true`, `xdg-open` on the machine opens a web address in your browser. `receive_files: true` lets the machine send media files. `open_files: true` also opens them in your local viewer. |
 | **A shared folder** | `share: ~/exchange` keeps a folder the same on both sides while a session is open: put a file in on one, it is on the other. |
@@ -153,6 +154,7 @@ Each is explained in the [guide](docs/guide.md).
 | ✅ | hosts, Lima VMs, pods, containers, Deckhouse VMs; one target through another |
 | ✅ | the clipboard from the machine, in any terminal |
 | ✅ | screenshots: an image from your clipboard into an agent on the machine |
+| ✅ | a file dragged onto the terminal lands on the machine; the pasted path is its path there |
 | ✅ | files kept in step and a folder shared both ways; secrets and environment variables for the length of a session |
 | ✅ | notifications from the machine on your screen; `xdg-open` there opens links in your browser, photos and videos in your viewer |
 | ✅ | ports: a web UI started on the machine answers on your `localhost`; a sign-in page that sends the browser back to a port of the machine works |

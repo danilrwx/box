@@ -11,6 +11,7 @@ are.
 - [Sessions](#sessions)
 - [The clipboard](#the-clipboard)
 - [Screenshots](#screenshots)
+- [A file dropped on the terminal](#a-file-dropped-on-the-terminal)
 - [Notifications](#notifications)
 - [Opening things at home](#opening-things-at-home)
 - [Ports](#ports)
@@ -314,6 +315,38 @@ on the session environment. Text copied through the Wayland clipboard goes
 back to your computer when `clipboard_write: true` is set. Launch an agent from a new shell or tmux pane after
 connecting with box. An existing graphical display takes precedence.
 
+## A file dropped on the terminal
+
+Set `drop: true` on a trusted target and drag a file onto the terminal window
+running `box`: the file goes to the machine, and the path the terminal inserted
+becomes the path there. A program inside — an agent, an editor, a shell — opens
+the file itself, wherever it runs: in tmux, in a pod, in a VM.
+
+```yaml
+targets:
+  server:
+    drop: true
+```
+
+A terminal inserts a dropped path as a bracketed paste, and box catches that
+paste before it reaches the session. Nothing happens to text typed by hand or
+pasted without bracketed paste: a terminal that does not ask the program for
+such a paste cannot drop.
+
+- Where the file goes: the target's [shared folder](#a-shared-folder) when it
+  has one, `~/.box/incoming` under the home otherwise. Dropping the same file
+  twice names one copy; a different file with the same name gets a number, as
+  `report-1.pdf`.
+- The path in the paste is written for a shell to read: spaces and other signs
+  are escaped with a backslash, as terminals escape dropped paths.
+- A pasted text that is nothing but a path of a file here goes the same way:
+  the paste does not say whether it came from a drag or from the clipboard.
+- A file up to 64 MiB. A larger one stays where it is and the paste goes as it
+  came.
+- While a file is on its way the keyboard waits: what is typed next arrives
+  after the paste. A drop that fails is said in a notification, and the paste
+  goes through as the terminal wrote it.
+
 ## Notifications
 
 Set `notifications: true` to enable desktop notifications for a target.
@@ -597,6 +630,7 @@ your workflow needs forwarding.
 | `open` | `true` lets programs on the machine open HTTP(S) addresses in your browser |
 | `open_ports` | `true` lets those links create loopback port forwards |
 | `receive_files` | `true` lets programs on the machine send media files to a local cache |
+| `drop` | `true` puts a file dragged onto the terminal on the machine and types its path there |
 | `ports` | ports of the machine that answer on your `localhost`: a number, or `"here:there"` |
 | `sync` | files kept the same on the machine |
 | `share` | a folder kept the same on both sides, both ways |

@@ -549,6 +549,24 @@ func TestASharedFolderIsUnderTheHomeOnBothSides(t *testing.T) {
 	}
 }
 
+func TestDropIsOffUnlessAsked(t *testing.T) {
+	file, err := config.Parse("targets:\n  quiet: {}\n  loud: {drop: true}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, want := range map[string]bool{"quiet": false, "loud": true} {
+		machine, err := file.Machine(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if machine.Drop != want {
+			t.Errorf("%s: drop = %v, want %v", name, machine.Drop, want)
+		}
+	}
+}
+
 func TestPortsAreANumberOrHereAndThere(t *testing.T) {
 	file, err := config.Parse("targets: {a: {ports: [3000, \"8080:80\"]}}")
 	if err != nil {

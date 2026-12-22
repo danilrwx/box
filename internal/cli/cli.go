@@ -21,6 +21,7 @@ import (
 
 	"github.com/danilrwx/box/internal/clipboard"
 	"github.com/danilrwx/box/internal/config"
+	"github.com/danilrwx/box/internal/drop"
 	"github.com/danilrwx/box/internal/env"
 	"github.com/danilrwx/box/internal/notify"
 	"github.com/danilrwx/box/internal/osc"
@@ -52,12 +53,14 @@ type App struct {
 	GOOS           string
 
 	// Attach runs the command argv on the terminal and returns its exit code. Every
-	// clipboard request in its output goes to onCopy.
-	Attach func(argv []string, onCopy func(text []byte) bool) (int, error)
+	// clipboard request in its output goes to onCopy; input, when not nil, stands
+	// between the keyboard and the command and returns what the command reads.
+	Attach func(argv []string, onCopy func(text []byte) bool, input func(io.Writer) io.Writer) (int, error)
 	// WriteFile replaces a file of this computer, whole or not at all.
 	WriteFile func(path string, content []byte) error
-	// Push runs the command argv with content on its standard input.
-	Push func(argv []string, content []byte) error
+	// Push runs the command argv with content on its standard input and
+	// returns what it printed.
+	Push func(argv []string, content []byte) ([]byte, error)
 	// Output runs the command argv and returns what it printed.
 	Output func(argv []string, limit int) ([]byte, error)
 	// ReadFile reads a file of this computer.
@@ -655,7 +658,21 @@ func (a *App) session(args []string) error {
 		}
 	}
 
-	a.code, err = a.Attach(ssh.Attach(machine, a.Getenv("HOME"), session, clipboardEnabled, home.Open != nil), copyText)
+	// A file dragged onto the terminal: the terminal inserts its local path,
+	// and the machine gets the file and its path there.
+	var typed func(io.Writer) io.Writer
+
+	if machine.Drop {
+		keep := a.dropper(machine)
+		failed := func(err error) {
+			if a.Show != nil {
+				a.Show(machine.Name, notify.Notice{Urgency: "normal", App: "box", Title: "Drop failed", Body: err.Error()})
+			}
+		}
+		typed = func(w io.Writer) io.Writer { return drop.NewFilter(w, keep, failed) }
+	}
+
+	a.code, err = a.Attach(ssh.Attach(machine, a.Getenv("HOME"), session, clipboardEnabled, home.Open != nil), copyText, typed)
 
 	return err
 }
@@ -676,7 +693,7 @@ func (a *App) copier() func([]byte) bool {
 	}
 }
 
-func attach(argv []string, onCopy func([]byte) bool) (int, error) {
+func attach(argv []string, onCopy func([]byte) bool, input func(io.Writer) io.Writer) (int, error) {
 	var filters []*osc.Filter
 
 	code, err := term.Run(exec.Command(argv[0], argv[1:]...), os.Stdin, os.Stdout, func(w io.Writer) io.Writer {
@@ -684,7 +701,7 @@ func attach(argv []string, onCopy func([]byte) bool) (int, error) {
 		filters = append(filters, filter)
 
 		return filter
-	})
+	}, input)
 
 	for _, filter := range filters {
 		_ = filter.Flush()
@@ -783,9 +800,8 @@ func output(argv []string, limit int) ([]byte, error) {
 	return commandOutput(argv, nil, limit)
 }
 
-func push(argv []string, content []byte) error {
-	_, err := commandOutput(argv, bytes.NewReader(content), 4096)
-	return err
+func push(argv []string, content []byte) ([]byte, error) {
+	return commandOutput(argv, bytes.NewReader(content), 4096)
 }
 
 // replaceFile writes content beside path and moves it into place, with the

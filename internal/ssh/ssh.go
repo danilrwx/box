@@ -214,6 +214,24 @@ func Write(m config.Machine, home, rel string) []string {
 		"umask 077 && mkdir -p "+dir+" && cat > "+file+".box-new && mv "+file+".box-new "+file)
 }
 
+// Drop is the command line that puts a file dropped on the terminal into the
+// folder at rel on the machine, under the name it has here or the first number
+// that is free, and prints the path it was given there with the home written
+// out. The content comes on its standard input; a file that is already there
+// with the same content is answered with its own path.
+func Drop(m config.Machine, home, rel, name string) []string {
+	dir := shell.QuoteHome("~/" + rel)
+	hold := shell.QuoteHome("~/.box/incoming")
+
+	return command(m, home, false,
+		"umask 077 && i="+hold+" && mkdir -p \"$i\" "+dir+
+			" && t=\"$i/.drop-$$\" && cat > \"$t\" && n="+shell.Quote(name)+
+			" && case \"$n\" in *.*) b=${n%.*}; e=.${n##*.};; *) b=$n; e=;; esac"+
+			" && p="+dir+"/\"$n\" && k=1"+
+			" && while [ -e \"$p\" ] && ! cmp -s \"$p\" \"$t\" 2>/dev/null; do p="+dir+"/\"$b-$k$e\"; k=$((k+1)); done"+
+			" && mv -f \"$t\" \"$p\" && printf '%s\\n' \"$p\"")
+}
+
 // Install is the command line that puts a program of box's own at rel on the
 // machine, from its standard input. The first lines of such a program say
 // whose it is; a file there that does not say so is someone else's and stays.

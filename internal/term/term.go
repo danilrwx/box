@@ -33,9 +33,10 @@ import (
 // Run runs cmd to its end and returns its exit code.
 //
 // When in is a terminal the command gets a pseudo-terminal of the same size,
-// and its output passes through filter. With piped input, only output sent
-// to a terminal is filtered.
-func Run(cmd *exec.Cmd, in *os.File, out io.Writer, filter func(io.Writer) io.Writer) (int, error) {
+// its output passes through filter and its input through input; a nil input
+// sends the keyboard to the command as it is. With piped input, only output
+// sent to a terminal is filtered.
+func Run(cmd *exec.Cmd, in *os.File, out io.Writer, filter, input func(io.Writer) io.Writer) (int, error) {
 	stdin := int(in.Fd())
 
 	if !term.IsTerminal(stdin) {
@@ -99,7 +100,12 @@ func Run(cmd *exec.Cmd, in *os.File, out io.Writer, filter func(io.Writer) io.Wr
 
 	defer term.Restore(stdin, saved) //nolint:errcheck // the terminal is the user's again either way
 
-	go io.Copy(ptmx, in) //nolint:errcheck // ends when the pseudo-terminal closes
+	keys := io.Writer(ptmx)
+	if input != nil {
+		keys = input(ptmx)
+	}
+
+	go io.Copy(keys, in) //nolint:errcheck // ends when the pseudo-terminal closes
 
 	// Reading fails with EIO once the command has gone: that is the end, not an error.
 	_, _ = io.Copy(filter(out), ptmx)

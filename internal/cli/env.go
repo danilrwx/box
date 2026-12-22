@@ -51,7 +51,7 @@ func (a *App) variables(machine config.Machine) []byte {
 		vars = append(vars, env.Var{Name: item.Name, Value: string(value)})
 	}
 
-	if err := a.Push(ssh.Riding(ssh.Install(machine, home, env.Wrapper)), []byte(env.Script)); err != nil {
+	if _, err := a.Push(ssh.Riding(ssh.Install(machine, home, env.Wrapper)), []byte(env.Script)); err != nil {
 		a.beside(machine, "env", err)
 	}
 

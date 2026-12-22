@@ -86,7 +86,9 @@ func (t there) Write(path string, data []byte) error {
 		return fmt.Errorf("%q is not a path in the folder", path)
 	}
 
-	return t.app.Push(ssh.Riding(ssh.Write(t.machine, t.home, t.root+"/"+path)), data)
+	_, err := t.app.Push(ssh.Riding(ssh.Write(t.machine, t.home, t.root+"/"+path)), data)
+
+	return err
 }
 
 func (t there) Remove(path string) error {

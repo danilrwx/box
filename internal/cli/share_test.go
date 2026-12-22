@@ -51,13 +51,9 @@ func TestTheSharedFolderIsTheSameOnBothSides(t *testing.T) {
 	var said []string
 
 	app := &App{
-		Getenv: func(key string) string { return map[string]string{"HOME": here}[key] },
-		Output: func(argv []string, _ int) ([]byte, error) { return there(argv, nil) },
-		Push: func(argv []string, content []byte) error {
-			_, err := there(argv, content)
-
-			return err
-		},
+		Getenv:    func(key string) string { return map[string]string{"HOME": here}[key] },
+		Output:    func(argv []string, _ int) ([]byte, error) { return there(argv, nil) },
+		Push:      there,
 		Show:      func(target string, notice notify.Notice) { said = append(said, target+": "+notice.Title) },
 		SyncEvery: time.Second,
 	}
