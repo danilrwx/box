@@ -70,8 +70,18 @@ func command(m config.Machine, home string, terminal bool, line string) []string
 // Attach is the command line for an interactive session called session; the
 // name is empty where the machine's sessions have none.
 func Attach(m config.Machine, home, session string, clipboard, browser bool) []string {
-	return command(m, home, true, sessionCommand(m, session, clipboard, browser))
+	line := sessionCommand(m, session, clipboard, browser)
+	if line != "" {
+		line = terminalFallback + line
+	}
+
+	return command(m, home, true, line)
 }
+
+// Use a common terminal only when the machine can verify that the original is
+// unavailable and the replacement exists. Keep the original in all other cases.
+const terminalFallback = `if [ -n "${TERM:-}" ] && command -v infocmp >/dev/null 2>&1 && ! infocmp "$TERM" >/dev/null 2>&1 && infocmp xterm-256color >/dev/null 2>&1; then export TERM=xterm-256color; fi
+`
 
 // SessionCommand is the line the machine's shell runs to open the session: the
 // multiplexer attaching to it or creating it, or a login shell. Empty when ssh's

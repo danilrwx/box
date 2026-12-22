@@ -39,6 +39,9 @@ import (
 	"github.com/danilrwx/box/internal/ssh"
 )
 
+const fallback = `if [ -n "${TERM:-}" ] && command -v infocmp >/dev/null 2>&1 && ! infocmp "$TERM" >/dev/null 2>&1 && infocmp xterm-256color >/dev/null 2>&1; then export TERM=xterm-256color; fi
+`
+
 const targets = `
 default: vm
 
@@ -55,7 +58,7 @@ targets:
 // auto is the session line when the target names no multiplexer: tmux where the
 // machine has it, a login shell where it does not.
 func auto(dir, session string) string {
-	return ssh.SessionCommand(config.Machine{Multiplexer: config.Auto, Dir: dir}, session)
+	return fallback + ssh.SessionCommand(config.Machine{Multiplexer: config.Auto, Dir: dir}, session)
 }
 
 // control is how every ssh to a target begins: its own kept connection.
@@ -1273,8 +1276,8 @@ targets:
 			t.Fatalf("%q: %s", tt.args, w.err.String())
 		}
 
-		if got := w.ssh[0][len(w.ssh[0])-1]; got != tt.line {
-			t.Errorf("%q runs %q, want %q", tt.args, got, tt.line)
+		if got := w.ssh[0][len(w.ssh[0])-1]; got != fallback+tt.line {
+			t.Errorf("%q runs %q, want %q", tt.args, got, fallback+tt.line)
 		}
 	}
 

@@ -27,6 +27,9 @@ import (
 	"github.com/danilrwx/box/internal/ssh"
 )
 
+const fallback = `if [ -n "${TERM:-}" ] && command -v infocmp >/dev/null 2>&1 && ! infocmp "$TERM" >/dev/null 2>&1 && infocmp xterm-256color >/dev/null 2>&1; then export TERM=xterm-256color; fi
+`
+
 func TestClipboardSession(t *testing.T) {
 	run := t.TempDir()
 
@@ -185,6 +188,9 @@ func TestAttach(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if len(tt.want) > 3 {
+				tt.want[len(tt.want)-1] = fallback + tt.want[len(tt.want)-1]
+			}
 			if got := ssh.Attach(tt.machine, "/home/d", tt.session, false, false); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("\n got %q\nwant %q", got, tt.want)
 			}
@@ -324,8 +330,30 @@ func TestInstallPutsAProgram(t *testing.T) {
 func TestShellInADirectory(t *testing.T) {
 	got := ssh.Attach(config.Machine{Destination: "server", Multiplexer: config.None, Dir: "~/w"}, "/home/d", "", false, false)
 
-	want := []string{"ssh", "-t", "server", `cd "$HOME"/'w'; exec "${SHELL:-sh}" -l`}
+	want := []string{"ssh", "-t", "server", fallback + `cd "$HOME"/'w'; exec "${SHELL:-sh}" -l`}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Attach = %q", got)
+	}
+}
+
+func TestTerminalFallback(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\ncase $1 in known|xterm-256color) exit 0;; *) exit 1;; esac\n"
+	if err := os.WriteFile(filepath.Join(bin, "infocmp"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	machine := config.Machine{Destination: "server", Multiplexer: config.Custom, Attach: `printf '%s' "${TERM:-}"`}
+	line := ssh.Attach(machine, "", "work", false, false)
+	for _, test := range []struct{ term, want string }{
+		{"known", "known"}, {"unknown", "xterm-256color"}, {"", ""},
+	} {
+		t.Run(test.term, func(t *testing.T) {
+			cmd := exec.Command("/bin/sh", "-c", line[len(line)-1])
+			cmd.Env = []string{"PATH=" + bin, "TERM=" + test.term}
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != test.want {
+				t.Fatalf("TERM = %q, err = %v; want %q", out, err, test.want)
+			}
+		})
 	}
 }
