@@ -17,11 +17,14 @@ package drop_test
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/danilrwx/box/internal/drop"
 )
@@ -230,4 +233,78 @@ func TestKeysAreNotHeld(t *testing.T) {
 	if out.String() != "ls\r" {
 		t.Errorf("out %q", out.String())
 	}
+}
+
+type chunks chan string
+
+func (out chunks) Write(p []byte) (int, error) {
+	out <- string(p)
+
+	return len(p), nil
+}
+
+func TestOpeningPrefixPassesWithoutMoreInput(t *testing.T) {
+	for _, prefix := range []string{"\x1b", "\x1b[200"} {
+		t.Run(prefix, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				out := make(chunks, 2)
+				f := drop.NewFilter(out, nil, nil)
+
+				if _, err := io.WriteString(f, prefix); err != nil {
+					t.Fatal(err)
+				}
+
+				select {
+				case got := <-out:
+					t.Fatalf("before timeout: got %q, want no output", got)
+				default:
+				}
+
+				select {
+				case got := <-out:
+					if got != prefix {
+						t.Errorf("without more input: got %q, want %q", got, prefix)
+					}
+				case <-time.After(100 * time.Millisecond):
+					t.Fatal("opening prefix stayed buffered without more input")
+				}
+			})
+		})
+	}
+}
+
+func TestSplitOpeningMarkerStillCarriesFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "a.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+
+		f := drop.NewFilter(&out, func(string) (string, error) { return "/remote/a.txt", nil }, nil)
+		write := func(s string) {
+			t.Helper()
+
+			if _, err := f.Write([]byte(s)); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		write("\x1b")
+		time.Sleep(time.Millisecond)
+		write("[200~" + file)
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+
+		if got := out.String(); got != "" {
+			t.Fatalf("before closing marker: got %q, want no output", got)
+		}
+
+		write("\x1b[201~")
+
+		if got, want := out.String(), pasted("/remote/a.txt"); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
 }

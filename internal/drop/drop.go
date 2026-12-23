@@ -24,6 +24,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -38,6 +40,11 @@ const (
 	// dropped on the window arrives as such a paste.
 	opening = "\x1b[200~"
 	closing = "\x1b[201~"
+
+	// Wait briefly for a split opening marker without holding an Esc key
+	// until the next keypress. Once the marker is complete, this limit no
+	// longer applies.
+	openingTimeout = 25 * time.Millisecond
 
 	// MaxFile is the largest file taken: it is read into memory to be sent.
 	MaxFile = 64 << 20
@@ -63,6 +70,8 @@ type Filter struct {
 	keep func(local string) (string, error)
 	fail func(error)
 
+	mu    sync.Mutex // serializes writes and the opening marker timeout
+	timer *time.Timer
 	state state
 	held  []byte // the marker looked for, or the paste, or the tail of a long one
 	ready []byte // what is on its way to the session
@@ -79,6 +88,13 @@ func NewFilter(out io.Writer, keep func(local string) (string, error), failed fu
 
 // Write never returns less than len(p) unless the session failed.
 func (f *Filter) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if len(p) > 0 {
+		f.stopTimer()
+	}
+
 	for rest := p; len(rest) > 0; {
 		if f.state == ground {
 			rest = f.passUntilEscape(rest)
@@ -94,11 +110,53 @@ func (f *Filter) Write(p []byte) (int, error) {
 		return 0, f.err
 	}
 
+	if f.state == guess && f.timer == nil {
+		f.waitForOpening()
+	}
+
 	return len(p), nil
+}
+
+// waitForOpening starts the inter-byte timeout with mu held.
+func (f *Filter) waitForOpening() {
+	var timer *time.Timer
+
+	timer = time.AfterFunc(openingTimeout, func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+
+		// Stop may have lost to a callback already waiting for the lock.
+		if f.timer != timer {
+			return
+		}
+
+		f.timer = nil
+		f.releaseGuess()
+		f.send()
+	})
+	f.timer = timer
+}
+
+func (f *Filter) stopTimer() {
+	if f.timer != nil {
+		f.timer.Stop()
+		f.timer = nil
+	}
+}
+
+func (f *Filter) releaseGuess() {
+	f.write(f.held)
+	f.held = f.held[:0]
+	f.state = ground
 }
 
 // Flush writes out what the stream ended in the middle of.
 func (f *Filter) Flush() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.stopTimer()
+
 	switch f.state {
 	case guess:
 		f.write(f.held)
@@ -148,9 +206,7 @@ func (f *Filter) step(b byte) {
 
 	case guess:
 		if b != opening[len(f.held)] {
-			f.write(f.held)
-			f.held = f.held[:0]
-			f.state = ground
+			f.releaseGuess()
 			f.step(b)
 
 			return
