@@ -32,7 +32,7 @@ import (
 // notifyChannel starts the machine's end of the channel home and does what it
 // asks. The returned function ends it for good.
 func notifyChannel(argv []string, home notify.Home) (func(), error) {
-	return keepChannel(argv, channelRetry, channelIdle, func(c *channel) {
+	return keepChannel(argv, channelRetry, channelIdle, time.Now, func(c *channel) {
 		_ = notify.Serve(c.questions, c.stdin, home, c.pong, channelBeat)
 	})
 }

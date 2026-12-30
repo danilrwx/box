@@ -47,7 +47,7 @@ esac
 
 	var pongs atomic.Int32
 
-	release, err := keepChannel([]string{"sh", "-c", helper, "helper", starts}, 15*time.Millisecond, idle, func(c *channel) {
+	release, err := keepChannel([]string{"sh", "-c", helper, "helper", starts}, 15*time.Millisecond, idle, time.Now, func(c *channel) {
 		_ = paste.Serve(c.questions, c.stdin, blank{}, nil, func() {
 			c.pong()
 			pongs.Add(1)
@@ -89,5 +89,52 @@ func TestAnImageChannelThatCannotStart(t *testing.T) {
 
 	if err == nil || !strings.Contains(err.Error(), "no bash here") {
 		t.Errorf("pasteChannel = %v", err)
+	}
+}
+
+func TestImageChannelRecoversAfterLaptopSleep(t *testing.T) {
+	// The old ssh process still holds the pipes open after the remote end expired.
+	const helper = `
+echo ready
+if mkdir "$1/first" 2>/dev/null; then
+  while IFS= read -r line; do :; done
+else
+  while IFS= read -r line; do echo pong; done
+fi`
+
+	var slept atomic.Bool
+
+	now := func() time.Time {
+		if slept.Load() {
+			return time.Now().Add(time.Hour)
+		}
+
+		return time.Now()
+	}
+	recovered := make(chan struct{}, 1)
+	argv := []string{"sh", "-c", helper, "helper", t.TempDir()}
+
+	release, err := keepChannel(argv, 10*time.Millisecond, channelIdle, now, func(c *channel) {
+		slept.Store(true)
+
+		_ = paste.Serve(c.questions, c.stdin, blank{}, nil, func() {
+			c.pong()
+
+			select {
+			case recovered <- struct{}{}:
+			default:
+			}
+		}, 20*time.Millisecond)
+	})
+	defer release()
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-recovered:
+	case <-time.After(4 * time.Second):
+		t.Fatal("still waiting for the pre-sleep channel")
 	}
 }

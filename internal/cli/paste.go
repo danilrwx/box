@@ -122,7 +122,14 @@ func (c *channel) pong() {
 }
 
 // serveUntilIdle supervises a single remote helper.
-func (c *channel) serveUntilIdle(ctx context.Context, idle time.Duration, serve func(*channel)) {
+func (c *channel) serveUntilIdle(ctx context.Context, idle time.Duration, now func() time.Time, serve func(*channel)) {
+	// The monotonic clock can stop during laptop sleep. The remote helper's
+	// idle timeout keeps running, so also check wall time after waking.
+	lastCheck := now().Round(0)
+
+	check := time.NewTicker(time.Second)
+	defer check.Stop()
+
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
@@ -138,6 +145,12 @@ func (c *channel) serveUntilIdle(ctx context.Context, idle time.Duration, serve 
 		case <-ctx.Done():
 		case <-served:
 		case <-timer.C:
+		case <-check.C:
+			wall := now().Round(0)
+			if wall.Sub(lastCheck) < secretIdle {
+				lastCheck = wall
+				continue
+			}
 		case <-c.pongs:
 			timer.Reset(idle)
 			continue
@@ -153,14 +166,14 @@ func (c *channel) serveUntilIdle(ctx context.Context, idle time.Duration, serve 
 // pasteChannel starts the machine's end of the image channel and answers it
 // from images. The returned function ends it for good.
 func pasteChannel(argv []string, images paste.Clipboard, copyText func([]byte) bool) (func(), error) {
-	return keepChannel(argv, channelRetry, channelIdle, func(c *channel) {
+	return keepChannel(argv, channelRetry, channelIdle, time.Now, func(c *channel) {
 		_ = paste.Serve(c.questions, c.stdin, images, copyText, c.pong, channelBeat)
 	})
 }
 
 // keepChannel retries even when the first startup failed. The caller reports
 // that error and releases the supervisor when the interactive session ends.
-func keepChannel(argv []string, retry, idle time.Duration, serve func(*channel)) (func(), error) {
+func keepChannel(argv []string, retry, idle time.Duration, now func() time.Time, serve func(*channel)) (func(), error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	current, initialErr := startChannel(ctx, argv)
 	stopped := make(chan struct{})
@@ -170,7 +183,7 @@ func keepChannel(argv []string, retry, idle time.Duration, serve func(*channel))
 
 		for {
 			if current != nil {
-				current.serveUntilIdle(ctx, idle, serve)
+				current.serveUntilIdle(ctx, idle, now, serve)
 			}
 
 			select {
